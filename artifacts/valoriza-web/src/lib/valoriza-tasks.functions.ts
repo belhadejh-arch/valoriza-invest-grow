@@ -81,11 +81,11 @@ export const getUserNotifications = createServerFn({ method: "GET" }).handler(()
   ),
 );
 
-export const markNotificationAsRead = createServerFn({ method: "POST" })
-  .validator((data: { notificationId?: string; markAll?: boolean }) => data)
-  .handler(({ data }) =>
-    serverBackendRequest<{ ok: boolean; markedCount: number }>("/api/app/notifications/read", {
-      method: "POST",
-      body: JSON.stringify(data),
-    }),
-  );
+// React Query mutations receive the input directly, unlike the legacy
+// createServerFn handlers which expect an envelope shaped as { data }.
+export function markNotificationAsRead(data: { notificationId?: string; markAll?: boolean }) {
+  return serverBackendRequest<{ ok: boolean; markedCount: number }>("/api/app/notifications/read", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
