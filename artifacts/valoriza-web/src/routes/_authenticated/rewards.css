@@ -1,4 +1,7 @@
 .rw-main{display:flex;flex-direction:column}
+.rw-main>:first-child{order:2}
+.rw-main>:nth-child(2){order:1}
+.rw-main>:nth-child(n+3){order:3}
 .rw-surround{border-radius:1.5rem;padding:.5rem;background:var(--card-bg-gradient);border:1px solid var(--border);box-shadow:var(--shadow-card)}
 .rw-banner{display:flex;align-items:center;gap:.75rem;min-height:176px;border-radius:1.25rem;padding:1rem;background:var(--navy-deep);border:1px solid var(--border);box-shadow:inset 0 0 24px color-mix(in oklab,var(--electric) 22%,transparent)}
 [dir=rtl] .rw-banner,[dir=rtl] .rw-tier{flex-direction:row-reverse}

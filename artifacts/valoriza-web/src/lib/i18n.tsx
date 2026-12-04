@@ -199,6 +199,12 @@ export const translations = {
     "investment.investIn": "الاستثمار في",
     "investment.amountLabel": "مبلغ الاستثمار (USDT)",
     "investment.allAmount": "الكل",
+    "investment.fundsLoadError": "تعذّر تحميل صناديق التوفير من الخادم.",
+    "investment.noFunds": "لا توجد صناديق توفير متاحة حالياً.",
+    "investment.investSuccess": "تم تنفيذ الاستثمار بنجاح.",
+    "investment.investInsufficient": "رصيدك المتاح غير كافٍ لإتمام الاستثمار.",
+    "investment.investBelowMin": "الحد الأدنى للاستثمار في هذا الصندوق هو ${amount}.",
+    "investment.investError": "تعذر إتمام الاستثمار. حاول مرة أخرى.",
     "investment.fixedProfitRate": "نسبة الأرباح الثابتة",
     "investment.lockDuration": "مدة الحجز والاستثمار",
     "investment.expectedNetProfit": "الربح الصافي المتوقع",
@@ -271,6 +277,9 @@ export const translations = {
     "team.teamMembers": "أعضاء الفريق",
     "team.noMembers": "لا يوجد أعضاء بعد. شارك كود الإحالة لتبدأ بناء فريقك وجني العمولات!",
     "team.noMembersInLevel": "لا يوجد أعضاء في هذا المستوى بعد.",
+    "team.sessionExpired": "انتهت جلسة الدخول؛ سجّل الدخول مجددًا.",
+    "team.permissionError": "لا تملك صلاحية عرض بيانات الفريق.",
+    "team.loadError": "تعذر تحميل بيانات الفريق من قاعدة البيانات.",
 
     // Rewards
     "rewards.title": "سجل المكافآت وعجلة الحظ",
