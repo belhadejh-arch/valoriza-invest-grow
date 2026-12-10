@@ -2975,7 +2975,12 @@ app.use(
 );
 
 async function initDatabase() {
-  const connectionString = process.env.POSTGRES_URL || process.env.DATABASE_URL;
+  const connectionString =
+    process.env.NODE_ENV === "production"
+      ? process.env.POSTGRES_URL || process.env.DATABASE_URL
+      : process.env.VALORIZA_DEV_DATABASE_URL ||
+        process.env.DATABASE_URL ||
+        process.env.POSTGRES_URL;
   if (!connectionString) {
     throw new Error("No POSTGRES_URL or DATABASE_URL provided; backend cannot start.");
   }
@@ -3286,9 +3291,13 @@ let backendInitialization: Promise<void> | undefined;
 export function initializeBackend(): Promise<void> {
   if (!backendInitialization) {
     backendInitialization = (async () => {
+      const isolatedDevelopmentDatabase =
+        process.env.NODE_ENV !== "production" &&
+        Boolean(process.env.VALORIZA_DEV_DATABASE_URL);
       if (
-        process.env.NODE_ENV === "production" &&
-        (process.env.POSTGRES_URL || process.env.DATABASE_URL)
+        (process.env.NODE_ENV === "production" &&
+          (process.env.POSTGRES_URL || process.env.DATABASE_URL)) ||
+        isolatedDevelopmentDatabase
       ) {
         await applySafeDatabaseSchema();
       }

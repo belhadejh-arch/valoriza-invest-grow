@@ -11,7 +11,7 @@ Valoriza backend services and a component-preview workspace for the investment a
 - `pnpm run build` — typecheck + build all packages
 - `npm run vercel-build` — build the Valoriza TanStack Start app with Nitro's Vercel preset
 - `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- Required env: `DATABASE_URL` — Postgres connection string
+- Required env: `DATABASE_URL` — Postgres connection string. For a separate development database, `VALORIZA_DEV_DATABASE_URL` takes precedence over the Replit development DB and is never selected in production.
 
 The Replit API health check is available at `/api/healthz`. The current web preview is the component-preview shell, not the full Valoriza frontend.
 
@@ -34,7 +34,7 @@ The Replit API health check is available at `/api/healthz`. The current web prev
 ## Architecture decisions
 
 - The workspace uses pnpm; install with pnpm so workspace catalogs and the lockfile stay consistent.
-- The API uses the Replit development database in development. Keep development schema changes separate from the external production database.
+- The API uses the Replit development database by default. When `VALORIZA_DEV_DATABASE_URL` is explicitly configured, development uses that isolated database and applies the additive baseline; production continues to use `POSTGRES_URL` or `DATABASE_URL`.
 
 ## Product
 
