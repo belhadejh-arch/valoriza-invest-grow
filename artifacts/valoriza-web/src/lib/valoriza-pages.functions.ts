@@ -138,6 +138,7 @@ const post = <T>(path: string, fallback?: (data: T) => string) =>
     );
 
 export const getInvestmentData = get("/api/app/investment");
+export const getVipInvestmentData = get("/api/app/investment?view=vip");
 export const activateTrial = createServerFn({ method: "POST" }).handler(() =>
   serverBackendRequest("/api/app/trial", { method: "POST" }),
 );

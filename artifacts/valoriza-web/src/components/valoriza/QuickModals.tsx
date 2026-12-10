@@ -637,7 +637,8 @@ export function SavingsFundModal({ isOpen, onClose }: { isOpen: boolean; onClose
     queryKey: ["investment"],
     queryFn: async () => (await fetchInvestmentData()) as SavingsData,
     enabled: isOpen,
-    staleTime: 0,
+    staleTime: 30_000,
+    retry: 2,
   });
 
   const funds: SavingsFund[] = (data?.funds ?? []).map((fund) => ({

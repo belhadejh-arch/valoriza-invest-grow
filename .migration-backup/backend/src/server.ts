@@ -1192,12 +1192,17 @@ app.get("/api/app/records", async (request, response, next) => {
 app.get("/api/app/investment", async (request, response, next) => {
   try {
     const user = (request as express.Request & { authUser: { id: string } }).authUser;
-    const [funds, investments, plans, profile, wallet] = await Promise.all([
-      query("SELECT * FROM investment_funds WHERE is_active = true ORDER BY sort_order"),
-      query(
-        "SELECT i.*, f.code, f.name_ar, f.name_en FROM investments i JOIN investment_funds f ON f.id = i.fund_id WHERE i.user_id = $1 ORDER BY i.created_at DESC",
-        [user.id],
-      ),
+    const includeSavings = request.query.view !== "vip";
+    const [savingsData, plans, profile, wallet] = await Promise.all([
+      includeSavings
+        ? Promise.all([
+            query("SELECT * FROM investment_funds WHERE is_active = true ORDER BY sort_order"),
+            query(
+              "SELECT i.*, f.code, f.name_ar, f.name_en FROM investments i JOIN investment_funds f ON f.id = i.fund_id WHERE i.user_id = $1 ORDER BY i.created_at DESC",
+              [user.id],
+            ),
+          ])
+        : Promise.resolve(null),
       query("SELECT * FROM vip_packages WHERE is_active = true OR level = 7 ORDER BY level"),
       query(
         "SELECT vip_level,trial_active,trial_started_at,trial_expires_at FROM profiles WHERE id = $1",
@@ -1205,6 +1210,8 @@ app.get("/api/app/investment", async (request, response, next) => {
       ),
       query("SELECT balance FROM wallets WHERE user_id = $1", [user.id]),
     ]);
+    const funds = savingsData?.[0];
+    const investments = savingsData?.[1];
     const profileData = profile.rows[0];
     const trialStartedAt = profileData?.trial_started_at ?? null;
     const completedTrialTasks = trialStartedAt
@@ -1225,8 +1232,9 @@ app.get("/api/app/investment", async (request, response, next) => {
     );
     const trialStatus = !trialStartedAt ? "not_started" : trialIsActive ? "active" : "expired";
     response.json({
-      funds: funds.rows,
-      investments: investments.rows,
+      ...(includeSavings
+        ? { funds: funds?.rows ?? [], investments: investments?.rows ?? [] }
+        : {}),
       vipPackages: plans.rows,
       profile: profileData
         ? { ...profileData, trial_active: trialIsActive, trial_status: trialStatus }
@@ -2449,7 +2457,10 @@ app.post("/api/admin/users/balance", async (request, response, next) => {
 app.get("/api/admin/deposits", async (_request, response, next) => {
   try {
     const result = await query(
-      `SELECT d.*,COALESCE(p.username,u.email) AS username,
+      `SELECT d.id,d.user_id,d.amount,d.network,d.deposit_address,
+              (d.screenshot_url IS NOT NULL AND d.screenshot_url <> '') AS has_proof,
+              d.tx_hash,d.status,d.reject_reason,d.reviewed_at,d.created_at,
+              COALESCE(p.username,u.email) AS username,
               COALESCE(p.email,u.email) AS email
        FROM deposits d
        LEFT JOIN profiles p ON p.id=d.user_id
@@ -2465,7 +2476,7 @@ app.get("/api/admin/deposits", async (_request, response, next) => {
         amount: number(row.amount),
         network: row.network,
         depositAddress: row.deposit_address,
-        screenshotUrl: row.screenshot_url,
+        hasProof: row.has_proof,
         txHash: row.tx_hash,
         status: row.status,
         rejectReason: row.reject_reason,
@@ -2473,6 +2484,25 @@ app.get("/api/admin/deposits", async (_request, response, next) => {
         createdAt: row.created_at,
       })),
     );
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get("/api/admin/deposits/:depositId/screenshot", async (request, response, next) => {
+  try {
+    const depositId = request.params.depositId;
+    if (!/^[0-9a-f-]{36}$/i.test(depositId)) {
+      return response.status(400).json({ message: "INVALID_DEPOSIT_ID" });
+    }
+    const result = await query<{ screenshot_url: string | null }>(
+      "SELECT screenshot_url FROM deposits WHERE id=$1",
+      [depositId],
+    );
+    if (!result.rowCount) return response.status(404).json({ message: "DEPOSIT_NOT_FOUND" });
+    const screenshotUrl = result.rows[0].screenshot_url;
+    if (!screenshotUrl) return response.status(404).json({ message: "DEPOSIT_PROOF_NOT_FOUND" });
+    response.json({ screenshotUrl });
   } catch (error) {
     next(error);
   }
@@ -2725,21 +2755,65 @@ app.get("/api/admin/tasks", async (_request, response, next) => {
   }
 });
 
+function parseYoutubeVideoId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
+  try {
+    const url = new URL(input);
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be") {
+      const id = url.pathname.split("/").filter(Boolean)[0];
+      return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+    }
+    if (["youtube.com", "m.youtube.com", "youtube-nocookie.com"].includes(host)) {
+      const pathId = url.pathname.match(/^\/(?:embed|shorts|live)\/([A-Za-z0-9_-]{11})/i)?.[1];
+      const id = url.searchParams.get("v") ?? pathId;
+      return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 app.post("/api/admin/tasks/save", async (request, response, next) => {
   try {
     const data = request.body ?? {};
-    const taskNumber = data.taskNumber ?? data.task_number;
-    const youtubeId = data.youtubeId ?? data.youtube_id;
-    const durationSeconds = data.durationSeconds ?? data.duration_seconds ?? 10;
-    const sortOrder = data.sortOrder ?? data.sort_order ?? 0;
+    const taskNumber = Number(data.taskNumber ?? data.task_number);
+    const youtubeId = parseYoutubeVideoId(
+      data.youtubeId ?? data.youtube_id ?? data.videoUrl ?? data.video_url,
+    );
+    const durationSeconds = Number(data.durationSeconds ?? data.duration_seconds ?? 10);
+    const sortOrder = Number(data.sortOrder ?? data.sort_order ?? taskNumber);
     const isActive = data.isActive ?? data.is_active ?? true;
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const description = typeof data.description === "string" ? data.description.trim() : "";
+    if (
+      !title ||
+      title.length > 120 ||
+      description.length > 1000 ||
+      !Number.isInteger(taskNumber) ||
+      taskNumber < 1 ||
+      !Number.isInteger(durationSeconds) ||
+      durationSeconds < 5 ||
+      durationSeconds > 3600 ||
+      !Number.isFinite(sortOrder) ||
+      !youtubeId ||
+      typeof isActive !== "boolean"
+    ) {
+      return response.status(400).json({ message: "INVALID_TASK_INPUT" });
+    }
+    if (data.id !== undefined && typeof data.id !== "string") {
+      return response.status(400).json({ message: "INVALID_TASK_ID" });
+    }
     if (data.id) {
-      await query(
+      const updated = await query(
         "UPDATE tasks SET task_number=$1,title=$2,description=$3,youtube_id=$4,duration_seconds=$5,sort_order=$6,is_active=$7 WHERE id=$8",
         [
           taskNumber,
-          data.title,
-          data.description,
+          title,
+          description,
           youtubeId,
           durationSeconds,
           sortOrder,
@@ -2747,10 +2821,11 @@ app.post("/api/admin/tasks/save", async (request, response, next) => {
           data.id,
         ],
       );
+      if (!updated.rowCount) return response.status(404).json({ message: "TASK_NOT_FOUND" });
     } else {
       await query(
-        "INSERT INTO tasks (task_number,title,description,youtube_id,duration_seconds,sort_order) VALUES ($1,$2,$3,$4,$5,$6)",
-        [taskNumber, data.title, data.description, youtubeId, durationSeconds, sortOrder],
+        "INSERT INTO tasks (task_number,title,description,youtube_id,duration_seconds,sort_order,is_active) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+        [taskNumber, title, description, youtubeId, durationSeconds, sortOrder, isActive],
       );
     }
     response.json({ ok: true });

@@ -52,12 +52,11 @@ function TeamPage() {
   const { data, error, isLoading, isError, refetch } = useQuery<TeamPageData>({
     queryKey: ["team"],
     queryFn: () => fetchData(),
+    staleTime: 30_000,
     retry: 2,
     retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 5_000),
-    refetchInterval: 30_000,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
-    refetchOnMount: "always",
   });
 
   const referralCode = data?.referralCode || "";
@@ -66,6 +65,8 @@ function TeamPage() {
     ? `${origin}/?ref=${encodeURIComponent(referralCode)}`
     : "";
   const members = Array.isArray(data?.members) ? data.members : [];
+  const totalMembers = data?.totalMembers;
+  const totalInviteRewards = data?.teamRewards ?? data?.teamIncome;
   const levels = [1, 2, 3].map((level) => {
     const apiLevel = data?.levels?.find((item) => Number(item.level) === level);
     const configuredRate =
@@ -168,6 +169,27 @@ function TeamPage() {
             <Share2 aria-hidden="true" />
             <span>{copiedLink ? t("common.copied") : t("team.shareLink")}</span>
           </button>
+        </section>
+
+        <section className="team-summary-grid" aria-label={t("team.totalTeamRewards")}>
+          <article className="team-summary-card">
+            <span className="team-summary-icon"><Users aria-hidden="true" /></span>
+            <span className="team-summary-label">{t("team.totalMembers")}</span>
+            <strong>
+              {isLoading || isError || typeof totalMembers !== "number" || !Number.isFinite(totalMembers)
+                ? "—"
+                : totalMembers.toLocaleString(lang === "ar" ? "ar-DZ" : lang === "es" ? "es-ES" : "en-US")}
+            </strong>
+          </article>
+          <article className="team-summary-card team-summary-rewards">
+            <span className="team-summary-icon"><Gift aria-hidden="true" /></span>
+            <span className="team-summary-label">{t("team.totalTeamRewards")}</span>
+            <strong>
+              {isLoading || isError || typeof totalInviteRewards !== "number" || !Number.isFinite(totalInviteRewards)
+                ? "—"
+                : money(totalInviteRewards, lang)}
+            </strong>
+          </article>
         </section>
 
         {isError && (

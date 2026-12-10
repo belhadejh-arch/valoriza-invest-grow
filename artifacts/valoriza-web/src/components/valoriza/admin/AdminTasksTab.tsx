@@ -1,16 +1,12 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Video,
   Plus,
   Edit2,
-  CheckCircle2,
-  XCircle,
   X,
   RefreshCw,
-  Play,
+  Video,
   Clock,
-  Crown,
   Power,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +16,28 @@ import {
   getAdminSettings,
   saveAdminSettings,
 } from "@/lib/valoriza-admin.functions";
+
+function getYouTubeId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const input = value.trim();
+  if (/^[\w-]{11}$/.test(input)) return input;
+  try {
+    const url = new URL(input);
+    const host = url.hostname.toLowerCase().replace(/^www\./, "");
+    if (host === "youtu.be") {
+      const id = url.pathname.split("/").filter(Boolean)[0];
+      return id && /^[\w-]{11}$/.test(id) ? id : null;
+    }
+    if (["youtube.com", "m.youtube.com", "youtube-nocookie.com"].includes(host)) {
+      const pathId = url.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{11})/i)?.[1];
+      const id = url.searchParams.get("v") ?? pathId;
+      return id && /^[\w-]{11}$/.test(id) ? id : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export function AdminTasksTab() {
   const queryClient = useQueryClient();
@@ -52,10 +70,7 @@ export function AdminTasksTab() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [videoUrl, setVideoUrl] = useState("");
-  const [thumbnailUrl, setThumbnailUrl] = useState("");
   const [durationSeconds, setDurationSeconds] = useState(10);
-  const [rewardAmount, setRewardAmount] = useState(0.4);
-  const [minVipLevel, setMinVipLevel] = useState(1);
   const [taskNumber, setTaskNumber] = useState(1);
   const [isActive, setIsActive] = useState(true);
 
@@ -84,15 +99,8 @@ export function AdminTasksTab() {
     setEditingTask(null);
     setTitle("");
     setDescription("");
-    setVideoUrl(
-      "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
-    );
-    setThumbnailUrl(
-      "https://images.unsplash.com/photo-1488646953014-85cb44e25828?w=800&auto=format&fit=crop&q=60",
-    );
+    setVideoUrl("");
     setDurationSeconds(10);
-    setRewardAmount(0.4);
-    setMinVipLevel(1);
     setTaskNumber(tasks.length + 1);
     setIsActive(true);
   };
@@ -101,11 +109,11 @@ export function AdminTasksTab() {
     setEditingTask(task);
     setTitle(task.title);
     setDescription(task.description);
-    setVideoUrl(task.video_url);
-    setThumbnailUrl(task.thumbnail_url);
-    setDurationSeconds(task.duration_seconds);
-    setRewardAmount(Number(task.reward_amount));
-    setMinVipLevel(task.min_vip_level);
+    setVideoUrl(
+      task.video_url ||
+        (task.youtube_id ? `https://www.youtube.com/watch?v=${task.youtube_id}` : ""),
+    );
+    setDurationSeconds(Number(task.duration_seconds) || 10);
     setTaskNumber(task.task_number);
     setIsActive(task.is_active);
     setModalOpen(true);
@@ -204,22 +212,23 @@ export function AdminTasksTab() {
               }`}
             >
               <div className="relative h-32 w-full bg-navy-deep">
-                <img
-                  src={task.thumbnail_url}
-                  alt={task.title}
-                  className="h-full w-full object-cover"
-                  loading="lazy"
-                  decoding="async"
-                />
+                {getYouTubeId(task.youtube_id || task.video_url) ? (
+                  <img
+                    src={`https://img.youtube.com/vi/${getYouTubeId(task.youtube_id || task.video_url)}/hqdefault.jpg`}
+                    alt={task.title}
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                ) : (
+                  <div className="grid h-full place-items-center text-muted-foreground">
+                    <Video className="h-8 w-8" aria-hidden="true" />
+                  </div>
+                )}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-black/40" />
 
                 <span className="absolute top-2 right-2 rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-bold text-white border border-white/20">
                   مهمة {task.task_number}
-                </span>
-
-                <span className="absolute top-2 left-2 flex items-center gap-1 rounded-full bg-vip/80 px-2 py-0.5 text-[9px] font-bold text-white">
-                  <Crown className="h-2.5 w-2.5 text-gold" />
-                  المستوى المميز {task.min_vip_level}
                 </span>
 
                 <div className="absolute bottom-2 inset-x-2 flex items-center justify-between text-[10px] text-white">
@@ -227,8 +236,8 @@ export function AdminTasksTab() {
                     <Clock className="h-3 w-3 text-cyan-glow" />
                     {task.duration_seconds} ثوانٍ
                   </span>
-                  <span className="font-black text-emerald-400">
-                    +${Number(task.reward_amount).toFixed(2)}
+                  <span className="rounded-full bg-black/70 px-2 py-0.5 font-bold">
+                    {task.is_active ? "نشطة" : "معطلة"}
                   </span>
                 </div>
               </div>
@@ -240,9 +249,7 @@ export function AdminTasksTab() {
                 </p>
 
                 <div className="mt-3 pt-2.5 border-t border-border/60 flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-muted-foreground">
-                    {task.is_active ? "نشطة" : "معطلة"}
-                  </span>
+                  <span className="text-[10px] font-bold text-muted-foreground">مهمة فيديو</span>
 
                   <button
                     type="button"
@@ -301,29 +308,24 @@ export function AdminTasksTab() {
 
               <div>
                 <label className="text-[10px] text-muted-foreground font-bold">
-                  رابط الفيديو (MP4)
+                  رابط فيديو YouTube
                 </label>
                 <input
-                  type="text"
+                  type="url"
                   value={videoUrl}
                   onChange={(e) => setVideoUrl(e.target.value)}
+                  placeholder="https://www.youtube.com/watch?v=xxxxxxxxxxx"
+                  required
                   className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none font-mono text-[11px]"
                 />
+                {videoUrl && !getYouTubeId(videoUrl) && (
+                  <p role="alert" className="mt-1 text-[10px] font-bold text-danger">
+                    أدخل رابط YouTube صالحاً أو معرّف فيديو صحيحاً.
+                  </p>
+                )}
               </div>
 
-              <div>
-                <label className="text-[10px] text-muted-foreground font-bold">
-                  رابط صورة الغلاف (Thumbnail)
-                </label>
-                <input
-                  type="text"
-                  value={thumbnailUrl}
-                  onChange={(e) => setThumbnailUrl(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none font-mono text-[11px]"
-                />
-              </div>
-
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[10px] text-muted-foreground font-bold">رقم المهمة</label>
                   <input
@@ -346,19 +348,6 @@ export function AdminTasksTab() {
                     className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
                   />
                 </div>
-                <div>
-                  <label className="text-[10px] text-muted-foreground font-bold">
-                    أدنى مستوى للعضوية المميزة
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="7"
-                    value={minVipLevel}
-                    onChange={(e) => setMinVipLevel(Number(e.target.value))}
-                    className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
-                  />
-                </div>
               </div>
 
               <div className="flex items-center gap-2 pt-2">
@@ -376,17 +365,20 @@ export function AdminTasksTab() {
 
               <button
                 type="button"
-                disabled={!title || !videoUrl || saveMutation.isPending}
+                disabled={
+                  !title.trim() ||
+                  !getYouTubeId(videoUrl) ||
+                  taskNumber < 1 ||
+                  durationSeconds < 5 ||
+                  saveMutation.isPending
+                }
                 onClick={() =>
                   saveMutation.mutate({
                     id: editingTask?.id,
-                    title,
-                    description,
-                    videoUrl,
-                    thumbnailUrl,
+                    title: title.trim(),
+                    description: description.trim(),
+                    youtubeId: getYouTubeId(videoUrl),
                     durationSeconds,
-                    rewardAmount,
-                    minVipLevel,
                     taskNumber,
                     isActive,
                   })

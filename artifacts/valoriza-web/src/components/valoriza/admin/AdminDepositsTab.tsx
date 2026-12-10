@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import {
   ArrowDownLeft,
   CheckCircle2,
@@ -12,7 +13,11 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getAdminDeposits, reviewDeposit } from "@/lib/valoriza-admin.functions";
+import {
+  getAdminDeposits,
+  getAdminDepositScreenshot,
+  reviewDeposit,
+} from "@/lib/valoriza-admin.functions";
 
 export function AdminDepositsTab() {
   const queryClient = useQueryClient();
@@ -20,10 +25,11 @@ export function AdminDepositsTab() {
   const [rejectModalOpen, setRejectModalOpen] = useState(false);
   const [selectedDepositId, setSelectedDepositId] = useState<string | null>(null);
   const [rejectNote, setRejectNote] = useState("");
-  const [previewScreenshotUrl, setPreviewScreenshotUrl] = useState<string | null>(null);
+  const [previewDepositId, setPreviewDepositId] = useState<string | null>(null);
+  const fetchScreenshot = useServerFn(getAdminDepositScreenshot);
 
   const {
-    data: deposits = [],
+    data: deposits,
     isLoading,
     isFetching,
     isError,
@@ -36,6 +42,16 @@ export function AdminDepositsTab() {
     refetchIntervalInBackground: false,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
+  });
+  const hasDepositData = Array.isArray(deposits);
+  const depositList = hasDepositData ? deposits : [];
+
+  const screenshotQuery = useQuery({
+    queryKey: ["admin-deposit-screenshot", previewDepositId],
+    queryFn: () => fetchScreenshot({ data: { depositId: previewDepositId! } }),
+    enabled: Boolean(previewDepositId),
+    staleTime: 60_000,
+    gcTime: 60_000,
   });
 
   const reviewMutation = useMutation({
@@ -56,7 +72,7 @@ export function AdminDepositsTab() {
     onError: (err: any) => toast.error(err.message),
   });
 
-  const filteredDeposits = deposits.filter((d) => {
+  const filteredDeposits = depositList.filter((d) => {
     if (filter === "all") return true;
     return d.status === filter;
   });
@@ -79,7 +95,7 @@ export function AdminDepositsTab() {
               { id: "all", label: "جميع الإيداعات" },
             ] as const
           ).map((tab) => {
-            const count = deposits.filter((d) =>
+            const count = depositList.filter((d) =>
               tab.id === "all" ? true : d.status === tab.id,
             ).length;
             return (
@@ -95,7 +111,7 @@ export function AdminDepositsTab() {
               >
                 <span>{tab.label}</span>
                 <span className="rounded-full bg-black/30 px-1.5 py-0.2 text-[10px] font-extrabold">
-                  {isError || isLoading ? "—" : count}
+                  {!hasDepositData && isLoading ? "—" : count}
                 </span>
               </button>
             );
@@ -121,7 +137,7 @@ export function AdminDepositsTab() {
         </div>
       </div>
 
-      {isError ? (
+      {isError && !hasDepositData ? (
         <div role="alert" className="surface-card rounded-2xl border border-danger/40 p-5 text-center">
           <p className="text-sm font-bold text-danger">تعذر تحميل طلبات الإيداع؛ لا يعني ذلك عدم وجود طلبات.</p>
           <p className="mt-2 text-xs text-muted-foreground">{error instanceof Error ? error.message : "أعد المحاولة."}</p>
@@ -129,17 +145,27 @@ export function AdminDepositsTab() {
             إعادة المحاولة
           </button>
         </div>
-      ) : isLoading ? (
+      ) : isLoading && !hasDepositData ? (
         <div className="py-20 text-center text-xs text-muted-foreground">
           <RefreshCw className="mx-auto h-7 w-7 animate-spin text-cyan-glow mb-2" />
           جارٍ جلب سجل الإيداعات...
         </div>
       ) : filteredDeposits.length === 0 ? (
         <div className="surface-card rounded-2xl p-8 text-center text-xs text-muted-foreground">
-          لا توجد طلبات إيداع في هذا القسم حالياً.
+          {isError
+            ? "تعذر تحديث السجل، ولا يمكن تأكيد خلو هذا القسم من الطلبات حالياً."
+            : "لا توجد طلبات إيداع في هذا القسم حالياً."}
         </div>
       ) : (
         <div className="space-y-3">
+          {isError && (
+            <div role="alert" className="rounded-xl border border-amber-400/40 bg-amber-400/10 p-3 text-xs font-bold text-amber-100">
+              تعذر تحديث طلبات الإيداع. نعرض البيانات المحفوظة سابقاً؛ الخطأ لا يعني عدم وجود طلبات.
+              <button type="button" onClick={() => void refetch()} className="ms-2 underline">
+                إعادة المحاولة
+              </button>
+            </div>
+          )}
           {filteredDeposits.map((dep) => (
             <div
               key={dep.id}
@@ -215,32 +241,16 @@ export function AdminDepositsTab() {
                 </div>
               </div>
 
-              {/* Screenshot Display if available */}
-              {dep.screenshotUrl && (
-                <div className="mt-3 flex items-center justify-between rounded-xl bg-[#071730] p-2.5 border border-[#00d2ff]/30">
-                  <div className="flex items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setPreviewScreenshotUrl(dep.screenshotUrl)}
-                      className="relative h-12 w-12 rounded-lg overflow-hidden border border-[#00d2ff]/50 hover:scale-105 transition-transform shrink-0"
-                    >
-                      <img
-                        src={dep.screenshotUrl}
-                        alt="لقطة شاشة التحويل"
-                        className="h-full w-full object-cover"
-                        loading="lazy"
-                        decoding="async"
-                      />
-                    </button>
-                    <div>
-                      <p className="text-xs font-bold text-white">لقطة شاشة التحويل</p>
-                      <p className="text-[10px] text-gray-400">انقر لمعاينة الصورة بالحجم الكامل</p>
-                    </div>
+              {dep.hasProof && (
+                <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#00d2ff]/30 bg-[#071730] p-2.5">
+                  <div>
+                    <p className="text-xs font-bold text-white">إثبات التحويل</p>
+                    <p className="text-[10px] text-gray-400">يتم تحميل الصورة عند طلب معاينتها فقط</p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setPreviewScreenshotUrl(dep.screenshotUrl)}
-                    className="flex items-center gap-1 text-xs font-bold text-[#00d2ff] bg-[#0c2850] px-2.5 py-1.5 rounded-lg border border-[#00d2ff]/30 hover:bg-[#00d2ff] hover:text-[#071328] transition-colors"
+                    onClick={() => setPreviewDepositId(dep.id)}
+                    className="flex shrink-0 items-center gap-1 rounded-lg border border-[#00d2ff]/30 bg-[#0c2850] px-2.5 py-1.5 text-xs font-bold text-[#00d2ff] transition-colors hover:bg-[#00d2ff] hover:text-[#071328]"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     <span>معاينة الصورة</span>
@@ -339,26 +349,37 @@ export function AdminDepositsTab() {
       )}
 
       {/* Screenshot Preview Modal */}
-      {previewScreenshotUrl && (
+      {previewDepositId && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-md p-4 animate-in fade-in">
           <div className="relative max-w-2xl w-full max-h-[90vh] flex flex-col items-center bg-[#071730] border border-[#00d2ff]/40 rounded-3xl p-4 overflow-hidden">
             <div className="flex items-center justify-between w-full pb-3 border-b border-[#14325e]">
               <span className="text-sm font-bold text-white">معاينة لقطة شاشة التحويل</span>
               <button
                 type="button"
-                onClick={() => setPreviewScreenshotUrl(null)}
+                onClick={() => setPreviewDepositId(null)}
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-[#0c2448] text-white hover:bg-red-600 transition-colors"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
             <div className="p-3 w-full flex-1 flex items-center justify-center overflow-auto max-h-[75vh]">
-              <img
-                src={previewScreenshotUrl}
-                alt="إثبات الإيداع"
-                className="max-w-full max-h-[72vh] object-contain rounded-xl border border-[#14325e]"
-                decoding="async"
-              />
+              {screenshotQuery.isLoading ? (
+                <RefreshCw className="h-7 w-7 animate-spin text-cyan-glow" aria-label="جارٍ تحميل الصورة" />
+              ) : screenshotQuery.isError ? (
+                <div role="alert" className="space-y-3 text-center text-xs text-red-200">
+                  <p>تعذر تحميل إثبات الإيداع.</p>
+                  <button type="button" onClick={() => void screenshotQuery.refetch()} className="underline">
+                    إعادة المحاولة
+                  </button>
+                </div>
+              ) : screenshotQuery.data?.screenshotUrl ? (
+                <img
+                  src={screenshotQuery.data.screenshotUrl}
+                  alt="إثبات الإيداع"
+                  className="max-w-full max-h-[72vh] object-contain rounded-xl border border-[#14325e]"
+                  decoding="async"
+                />
+              ) : null}
             </div>
           </div>
         </div>

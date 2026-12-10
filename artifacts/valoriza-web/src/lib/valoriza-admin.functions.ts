@@ -63,6 +63,13 @@ export const manualBalanceAdjustment = adminPost<{
   reason: string;
 }>("/api/admin/users/balance");
 export const getAdminDeposits = adminGet("/api/admin/deposits");
+export const getAdminDepositScreenshot = createServerFn({ method: "GET" })
+  .validator((data: { depositId: string }) => data)
+  .handler(({ data }) =>
+    serverBackendRequest<{ screenshotUrl: string }>(
+      `/api/admin/deposits/${encodeURIComponent(data.depositId)}/screenshot`,
+    ),
+  );
 export const reviewDeposit = adminPost<{
   depositId: string;
   action: "approve" | "reject";
