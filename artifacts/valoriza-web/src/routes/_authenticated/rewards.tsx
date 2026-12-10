@@ -124,7 +124,7 @@ function RewardsPage() {
       return result;
     },
     retry: 1,
-    refetchOnMount: "always",
+    staleTime: 60_000,
     refetchOnWindowFocus: false,
   });
 
@@ -145,10 +145,9 @@ function RewardsPage() {
     queryFn: () => fetchData(),
     retry: 2,
     retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 5_000),
-    refetchInterval: 30_000,
+    staleTime: 30_000,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
-    refetchOnMount: "always",
   });
   const {
     data: teamData,
@@ -160,11 +159,9 @@ function RewardsPage() {
     queryFn: () => fetchTeam(),
     retry: 2,
     retryDelay: (attempt) => Math.min(1_000 * 2 ** attempt, 5_000),
-    staleTime: 30_000,
-    refetchInterval: 30_000,
+    staleTime: 60_000,
     refetchOnReconnect: true,
     refetchOnWindowFocus: true,
-    refetchOnMount: "always",
   });
   const qualifiedMembers =
     teamData?.members?.filter((member) => {

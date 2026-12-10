@@ -84,6 +84,8 @@ export async function applySafeDatabaseSchema(): Promise<void> {
         ADD COLUMN IF NOT EXISTS wheel_spins_available integer NOT NULL DEFAULT 0;
       ALTER TABLE profiles
         ADD COLUMN IF NOT EXISTS can_withdraw boolean NOT NULL DEFAULT true;
+      ALTER TABLE notifications
+        ADD COLUMN IF NOT EXISTS is_read boolean NOT NULL DEFAULT false;
     `);
     await client.query(teamMilestoneSql);
     await client.query("COMMIT");

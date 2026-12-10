@@ -1,0 +1,89 @@
+.investment-restore {
+  --inv-navy: #091126;
+  --inv-panel: #111d3b;
+  --inv-line: rgb(112 151 220 / 28%);
+  --inv-blue: #2454ad;
+  --inv-gold: #f5c84c;
+}
+
+.investment-restore-main {
+  max-width: 76rem;
+  padding-top: 0.8rem;
+  padding-bottom: 1rem;
+}
+
+.investment-restore .surface-card {
+  border-color: var(--inv-line);
+  background: linear-gradient(150deg, #15264a, #0c152d 78%);
+  box-shadow: 0 10px 28px rgb(0 0 0 / 22%);
+}
+
+.investment-restore .glow-border {
+  border-color: color-mix(in srgb, #3972d2 48%, #26385a);
+  box-shadow: inset 0 1px rgb(255 255 255 / 3%), 0 12px 28px rgb(0 0 0 / 22%);
+}
+
+.investment-restore-main > section:first-child {
+  border-radius: 1.1rem;
+  padding: 0.9rem 1rem;
+}
+
+.investment-restore-main > section:first-child > div:first-child > div:first-child {
+  border-color: rgb(245 200 76 / 40%);
+  background: linear-gradient(145deg, #3a3119, #211d26);
+  box-shadow: none;
+}
+
+.investment-restore-main > div:last-child > div:first-child {
+  border-radius: 0.9rem;
+  background: linear-gradient(105deg, #1b3c80, #13254b);
+}
+
+.investment-restore-main > div:last-child > div:last-child > div > div {
+  border-color: var(--inv-line);
+  background: linear-gradient(155deg, #142346, #0b142a 80%);
+  box-shadow: 0 8px 20px rgb(0 0 0 / 22%);
+}
+
+.investment-restore-main > div:last-child > div:last-child > div > div[class*="border-cyan-glow"] {
+  border-color: rgb(78 196 225 / 70%);
+  box-shadow: inset 0 0 0 1px rgb(78 196 225 / 18%), 0 10px 24px rgb(0 0 0 / 25%);
+}
+
+.investment-restore-main > div:last-child > div:last-child > div > div > div[class*="border-gold"] {
+  border-color: rgb(245 200 76 / 32%);
+  background: rgb(245 200 76 / 7%);
+}
+
+.investment-restore-main :is(button, a):focus-visible {
+  outline: 2px solid var(--inv-gold);
+  outline-offset: 3px;
+}
+
+.investment-restore-main button:disabled {
+  cursor: not-allowed;
+}
+
+@media (max-width: 420px) {
+  .investment-restore-main { padding-inline: 0.65rem; }
+  .investment-restore-main > section:first-child { padding: 0.75rem; }
+  .investment-restore-main > section:first-child > div:last-child {
+    gap: 0.4rem;
+  }
+}
+
+@media (min-width: 768px) {
+  .investment-restore-main {
+    padding-top: 1.3rem;
+    padding-bottom: 2rem;
+  }
+
+  .investment-restore-main > section:first-child {
+    padding: 1.2rem 1.5rem;
+  }
+
+  .investment-restore-main > div:last-child > div:last-child > div > div {
+    min-height: 22rem;
+    padding: 1.15rem;
+  }
+}

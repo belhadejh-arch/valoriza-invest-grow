@@ -14,6 +14,7 @@ import {
 import { useI18n } from "@/lib/i18n";
 import { isSessionExpiredError } from "@/lib/request-errors";
 import { arabicVipLabel } from "@/lib/arabic-labels";
+import "./investment-restore.css";
 
 export const Route = createFileRoute("/_authenticated/investment")({
   head: () => ({
@@ -129,10 +130,10 @@ function InvestmentPage() {
   });
 
   return (
-    <div className="min-h-screen bg-background text-foreground pb-28 md:pb-12">
+    <div className="investment-restore min-h-screen bg-background text-foreground pb-28 md:pb-12">
       <AppHeader />
 
-        <main className="mx-auto w-full max-w-7xl px-3 sm:px-6 pt-4 space-y-4">
+        <main className="investment-restore-main mx-auto w-full max-w-7xl px-3 sm:px-6 pt-4 space-y-4">
         {/* Wallet Snapshot Banner */}
         <section className="surface-card glow-border p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md">
           <div className="flex items-center gap-3">

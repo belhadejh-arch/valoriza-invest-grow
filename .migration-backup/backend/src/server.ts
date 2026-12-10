@@ -147,7 +147,26 @@ app.get("/api/health", async (_request, response) => {
 
 app.get("/api/healthz", async (_request, response) => {
   try {
-    await query("SELECT 1");
+    const result = await query<{
+      users_table: string | null;
+      wallets_table: string | null;
+      notifications_table: string | null;
+      vip_packages_table: string | null;
+    }>(`
+      SELECT to_regclass('users') AS users_table,
+             to_regclass('wallets') AS wallets_table,
+             to_regclass('notifications') AS notifications_table,
+             to_regclass('vip_packages') AS vip_packages_table
+    `);
+    if (Object.values(result.rows[0] ?? {}).some((table) => table === null)) {
+      response.status(503).json({
+        ok: false,
+        service: "valoriza-backend",
+        database: "connected",
+        schema: "incomplete",
+      });
+      return;
+    }
     response.json({ ok: true, service: "valoriza-backend", database: "connected" });
   } catch {
     response.status(503).json({ ok: false, service: "valoriza-backend", database: "unavailable" });
@@ -2064,7 +2083,7 @@ app.post("/api/app/notifications/read", async (request, response, next) => {
 
     if (markAll === true) {
       result = await query(
-        "UPDATE notifications SET is_read=true WHERE user_id=$1 AND is_read=false RETURNING id",
+        "UPDATE notifications SET is_read=true WHERE user_id=$1 AND is_read=false",
         [user.id],
       );
     } else {
@@ -2073,7 +2092,7 @@ app.post("/api/app/notifications/read", async (request, response, next) => {
         return;
       }
       result = await query(
-        "UPDATE notifications SET is_read=true WHERE user_id=$1 AND id=$2 AND is_read=false RETURNING id",
+        "UPDATE notifications SET is_read=true WHERE user_id=$1 AND id=$2 AND is_read=false",
         [
           user.id,
           notificationId,
@@ -3114,7 +3133,7 @@ async function initDatabase() {
         [uId, userEmail],
       );
       await query(
-        "INSERT INTO wallets (user_id, balance) VALUES ($1, 100) ON CONFLICT (user_id) DO NOTHING",
+        "INSERT INTO wallets (user_id, balance) VALUES ($1, 0) ON CONFLICT (user_id) DO NOTHING",
         [uId],
       );
       await query(

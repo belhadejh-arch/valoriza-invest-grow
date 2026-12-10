@@ -1,5 +1,6 @@
 .team-restore {
-  --team-border: color-mix(in oklab, var(--cyan-glow) 28%, var(--border));
+  --team-border: color-mix(in oklab, #49b9ed 28%, #26385c);
+  color: #edf3ff;
 }
 
 .team-referral-card,
@@ -396,5 +397,37 @@
   .team-members-table th:nth-child(2),
   .team-members-table td:nth-child(2) {
     width: 5.8rem;
+  }
+}
+
+.team-restore :is(button, a):focus-visible {
+  outline: 2px solid #f5c84c;
+  outline-offset: 3px;
+}
+
+.team-members-table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.team-members-table tbody tr:hover {
+  background: rgb(43 68 119 / 22%);
+}
+
+@media (min-width: 768px) {
+  .team-restore {
+    padding-top: 1.5rem;
+    padding-bottom: 2rem;
+  }
+
+  .team-referral-card {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.72fr) auto;
+    align-items: end;
+    gap: 0.75rem;
+    padding: 0.75rem;
+  }
+
+  .team-share-button {
+    min-width: 10rem;
+    padding-inline: 1.25rem;
   }
 }

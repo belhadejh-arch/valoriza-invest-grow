@@ -115,6 +115,25 @@ export function NotificationsDrawer({ open, onClose }: NotificationsDrawerProps)
       void queryClient.invalidateQueries({ queryKey: notificationsQueryKey });
     },
     onSuccess: async (_result, variables) => {
+      queryClient.setQueryData<NotificationsData>(notificationsQueryKey, (current) => {
+        if (!current) return current;
+        const wasUnread = variables.markAll
+          ? current.unreadCount > 0
+          : current.notifications.some(
+              (notification) =>
+                notification.id === variables.notificationId && !notification.isRead,
+            );
+        return {
+          notifications: current.notifications.map((notification) =>
+            variables.markAll || notification.id === variables.notificationId
+              ? { ...notification, isRead: true }
+              : notification,
+          ),
+          unreadCount: variables.markAll
+            ? 0
+            : Math.max(0, current.unreadCount - (wasUnread ? 1 : 0)),
+        };
+      });
       await queryClient.invalidateQueries({ queryKey: notificationsQueryKey });
       if (variables.markAll) {
         toast.success("تم تحديد جميع الإشعارات كمقروءة");
