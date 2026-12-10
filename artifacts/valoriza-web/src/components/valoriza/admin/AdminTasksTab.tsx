@@ -101,7 +101,9 @@ export function AdminTasksTab() {
     setDescription("");
     setVideoUrl("");
     setDurationSeconds(10);
-    setTaskNumber(tasks.length + 1);
+    setTaskNumber(
+      Math.max(0, ...tasks.map((task: any) => Number(task.task_number) || 0)) + 1,
+    );
     setIsActive(true);
   };
 

@@ -38,10 +38,11 @@ export function AdminDepositsTab() {
   } = useQuery({
     queryKey: ["admin-deposits"],
     queryFn: () => getAdminDeposits(),
+    staleTime: 30_000,
     refetchInterval: 60_000,
     refetchIntervalInBackground: false,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: "always",
+    refetchOnMount: true,
+    refetchOnWindowFocus: true,
   });
   const hasDepositData = Array.isArray(deposits);
   const depositList = hasDepositData ? deposits : [];

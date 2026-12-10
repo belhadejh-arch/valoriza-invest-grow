@@ -2798,7 +2798,8 @@ app.post("/api/admin/tasks/save", async (request, response, next) => {
       !Number.isInteger(durationSeconds) ||
       durationSeconds < 5 ||
       durationSeconds > 3600 ||
-      !Number.isFinite(sortOrder) ||
+      !Number.isInteger(sortOrder) ||
+      sortOrder < 0 ||
       !youtubeId ||
       typeof isActive !== "boolean"
     ) {
@@ -3313,7 +3314,7 @@ if (!process.env.VERCEL && process.env.NETLIFY !== "true" && process.env.NETLIFY
     try {
       await initializeBackend();
       await runScheduledSettlementJobs();
-      const intervalMs = Number(process.env.INVESTMENT_SETTLEMENT_INTERVAL_MS ?? 15_000);
+      const intervalMs = Number(process.env.INVESTMENT_SETTLEMENT_INTERVAL_MS ?? 60_000);
       if (!Number.isFinite(intervalMs) || intervalMs < 1_000) {
         throw new Error("INVESTMENT_SETTLEMENT_INTERVAL_MS must be at least 1000.");
       }
