@@ -29,6 +29,46 @@ export function buildApiUrl(path: string): string {
   return `${base}${apiPath}`;
 }
 
+const sessionChecks = new Map<string, Promise<boolean>>();
+
+/** Confirm an apparent expiry before clearing a valid session after one 401. */
+export async function confirmSessionInvalidation(token: string | null): Promise<void> {
+  if (!token || token !== getStoredToken()) return;
+
+  let check = sessionChecks.get(token);
+  if (!check) {
+    check = (async () => {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 10_000);
+      try {
+        const response = await fetch(buildApiUrl("/api/auth/session"), {
+          headers: { authorization: `Bearer ${token}` },
+          credentials: "include",
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        const data = await response.json().catch(() => null);
+        return (
+          (response.ok && data?.session === null) ||
+          (response.status === 401 && data?.message === "UNAUTHORIZED")
+        );
+      } catch {
+        // A failed confirmation must never erase a session during an outage.
+        return false;
+      } finally {
+        clearTimeout(timeoutId);
+      }
+    })();
+    sessionChecks.set(token, check);
+  }
+
+  try {
+    if (await check) invalidateSession(token);
+  } finally {
+    if (sessionChecks.get(token) === check) sessionChecks.delete(token);
+  }
+}
+
 export async function backendRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (!headers.has("content-type")) {
@@ -56,7 +96,9 @@ export async function backendRequest<T>(path: string, init: RequestInit = {}): P
     const data = await response.json().catch(() => null);
     if (!response.ok) {
       const code = typeof data?.message === "string" ? data.message : "SERVICE_UNAVAILABLE";
-      if (response.status === 401 && code === "UNAUTHORIZED") invalidateSession(sentToken);
+      if (response.status === 401 && code === "UNAUTHORIZED") {
+        await confirmSessionInvalidation(sentToken);
+      }
       throw new BackendRequestError(
         response.status >= 500 && code !== "DAILY_REWARD_UNAVAILABLE" ? "SERVICE_UNAVAILABLE" : code,
         response.status,

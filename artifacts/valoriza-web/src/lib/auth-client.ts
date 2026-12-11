@@ -1,4 +1,9 @@
-import { buildApiUrl, getStoredToken, setStoredToken } from "@/lib/backend-client";
+import {
+  buildApiUrl,
+  confirmSessionInvalidation,
+  getStoredToken,
+  setStoredToken,
+} from "@/lib/backend-client";
 import { createSessionReader } from "./auth-session-cache";
 import { invalidateSession, onSessionInvalidated } from "./session-token";
 
@@ -50,7 +55,9 @@ async function request<T>(
       return { data: null, error: new Error("AUTH_UNAVAILABLE") };
     }
     if (!response.ok) {
-      if (response.status === 401 && data.message === "UNAUTHORIZED") invalidateSession(token);
+      if (response.status === 401 && data.message === "UNAUTHORIZED") {
+        await confirmSessionInvalidation(token);
+      }
       const message =
         response.status >= 500 || typeof data.message !== "string"
           ? "AUTH_UNAVAILABLE"

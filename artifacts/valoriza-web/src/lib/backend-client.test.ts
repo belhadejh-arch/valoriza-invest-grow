@@ -40,6 +40,55 @@ test("protected requests keep the real session despite blocked storage and expir
       await assert.rejects(backendRequest("/api/app/home"));
       assert.equal(getStoredToken(), "new-account-token");
     }
+
+    let sessionChecks = 0;
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("/api/auth/session")) {
+        sessionChecks += 1;
+        return Response.json({ session: { user: { id: "still-active" } } });
+      }
+      return Response.json({ message: "UNAUTHORIZED" }, { status: 401 });
+    };
+    await assert.rejects(
+      backendRequest("/api/app/home"),
+      (error: BackendRequestError) => error.code === "UNAUTHORIZED",
+    );
+    assert.equal(getStoredToken(), "new-account-token");
+    assert.equal(expired, 0, "one failing route must not log out a confirmed active session");
+    assert.equal(sessionChecks, 1);
+
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("/api/auth/session")) throw new TypeError("network interrupted");
+      return Response.json({ message: "UNAUTHORIZED" }, { status: 401 });
+    };
+    await assert.rejects(backendRequest("/api/app/home"));
+    assert.equal(getStoredToken(), "new-account-token");
+    assert.equal(expired, 0, "a failed session check must preserve the current token");
+
+    setStoredToken("previous-account-token");
+    let finishSessionCheck!: (response: Response) => void;
+    let markSessionCheckStarted!: () => void;
+    const sessionCheckStarted = new Promise<void>((resolve) => {
+      markSessionCheckStarted = resolve;
+    });
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("/api/auth/session")) {
+        markSessionCheckStarted();
+        return new Promise<Response>((resolve) => {
+          finishSessionCheck = resolve;
+        });
+      }
+      return Response.json({ message: "UNAUTHORIZED" }, { status: 401 });
+    };
+    const lateUnauthorized = backendRequest("/api/app/home");
+    await sessionCheckStarted;
+    setStoredToken("new-account-token");
+    finishSessionCheck(Response.json({ session: null }));
+    await assert.rejects(lateUnauthorized);
+    assert.equal(getStoredToken(), "new-account-token");
+    assert.equal(expired, 0, "a late confirmation must not expire a newly selected account");
+
+    setStoredToken("revoked-session-token");
     globalThis.fetch = async () => Response.json({ message: "UNAUTHORIZED" }, { status: 401 });
     await assert.rejects(backendRequest("/api/app/home"), (error: BackendRequestError) => error.code === "UNAUTHORIZED");
     assert.equal(getStoredToken(), null);
