@@ -166,7 +166,7 @@ function RewardsPage() {
   const qualifiedMembers =
     teamData?.members?.filter((member) => {
       const v = Number(member.vipLevel ?? 0);
-      return member.level === 1 && v >= 1 && v <= 7 &&
+      return member.level === 1 && v >= 1 &&
         (!member.vipExpiresAt || new Date(member.vipExpiresAt).getTime() > Date.now());
     }).length ?? 0;
 

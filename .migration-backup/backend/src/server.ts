@@ -1222,7 +1222,11 @@ app.get("/api/app/investment", async (request, response, next) => {
             ),
           ])
         : Promise.resolve(null),
-      query("SELECT * FROM vip_packages WHERE is_active = true OR level = 7 ORDER BY level"),
+      query(
+        `SELECT * FROM vip_packages
+         WHERE is_active = true OR level = (SELECT MAX(level) FROM vip_packages)
+         ORDER BY level`,
+      ),
       query(
         "SELECT vip_level,trial_active,trial_started_at,trial_expires_at FROM profiles WHERE id = $1",
         [user.id],
@@ -1312,7 +1316,11 @@ app.get("/api/app/vip-plans", async (request, response, next) => {
   try {
     const user = (request as express.Request & { authUser: { id: string } }).authUser;
     const [plans, profile, wallet] = await Promise.all([
-      query("SELECT * FROM vip_packages WHERE is_active=true OR level=7 ORDER BY level"),
+      query(
+        `SELECT * FROM vip_packages
+         WHERE is_active=true OR level=(SELECT MAX(level) FROM vip_packages)
+         ORDER BY level`,
+      ),
       query(
         "SELECT vip_level,trial_active,trial_started_at,trial_expires_at FROM profiles WHERE id=$1",
         [user.id],
@@ -2738,29 +2746,63 @@ app.get("/api/admin/vip-packages", async (_request, response, next) => {
 app.post("/api/admin/vip-packages/save", async (request, response, next) => {
   try {
     const data = request.body ?? {};
-    const numbers = [data.price, data.dailyProfit ?? data.daily_profit,
-      data.dailyTasks ?? data.daily_tasks, data.taskReward ?? data.task_reward];
-    if (!data.id || typeof data.name !== "string" || !data.name.trim() ||
-        numbers.some((value) => value == null || value === "" || !Number.isFinite(Number(value)) || Number(value) < 0) ||
-        !Number.isInteger(Number(data.dailyTasks ?? data.daily_tasks))) {
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const price = Number(data.price);
+    const dailyProfit = Number(data.dailyProfit ?? data.daily_profit);
+    const dailyTasks = Number(data.dailyTasks ?? data.daily_tasks);
+    const taskReward = Number(data.taskReward ?? data.task_reward);
+    const durationDays = Number(data.durationDays ?? data.duration_days ?? 365);
+    const isActive = data.isActive ?? data.is_active ?? true;
+    const hasId = data.id !== undefined && data.id !== null;
+
+    if (
+      !name ||
+      name.length > 80 ||
+      (hasId && (typeof data.id !== "string" || !data.id.trim())) ||
+      !Number.isFinite(price) ||
+      price <= 0 ||
+      !Number.isFinite(dailyProfit) ||
+      dailyProfit < 0 ||
+      !Number.isInteger(dailyTasks) ||
+      dailyTasks < 1 ||
+      !Number.isFinite(taskReward) ||
+      taskReward < 0 ||
+      !Number.isInteger(durationDays) ||
+      durationDays < 1 ||
+      typeof isActive !== "boolean"
+    ) {
       return response.status(400).json({ message: "INVALID_ADMIN_INPUT" });
     }
-    const updated = await query(
-      "UPDATE vip_packages SET name=$1,price=$2,daily_profit=$3,daily_tasks=$4,task_reward=$5,duration_days=COALESCE($6,duration_days),accent=COALESCE($7,accent),is_active=$8 WHERE id=$9",
-      [
-        data.name,
-        data.price,
-        data.dailyProfit ?? data.daily_profit,
-        data.dailyTasks ?? data.daily_tasks,
-        data.taskReward ?? data.task_reward,
-        data.durationDays ?? data.duration_days,
-        data.accent,
-        data.isActive ?? data.is_active ?? true,
-        data.id,
-      ],
-    );
-    if (!updated.rowCount) return response.status(404).json({ message: "ADMIN_RECORD_NOT_FOUND" });
-    response.json({ ok: true });
+
+    if (hasId) {
+      const updated = await query(
+        `UPDATE vip_packages
+         SET name=$1, price=$2, daily_profit=$3, daily_tasks=$4, task_reward=$5,
+             duration_days=$6, accent=COALESCE($7,accent), is_active=$8
+         WHERE id=$9`,
+        [name, price, dailyProfit, dailyTasks, taskReward, durationDays, data.accent, isActive, data.id],
+      );
+      if (!updated.rowCount) return response.status(404).json({ message: "ADMIN_RECORD_NOT_FOUND" });
+      response.json({ ok: true });
+      return;
+    }
+
+    const created = await withTransaction(async (client) => {
+      await client.query("LOCK TABLE vip_packages IN SHARE ROW EXCLUSIVE MODE");
+      const nextLevel = await client.query<{ level: number }>(
+        "SELECT COALESCE(MAX(level), 0) + 1 AS level FROM vip_packages",
+      );
+      const level = Number(nextLevel.rows[0]?.level);
+      const inserted = await client.query<{ id: string; level: number }>(
+        `INSERT INTO vip_packages
+           (level, name, price, daily_profit, daily_tasks, task_reward, duration_days, is_active)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+         RETURNING id, level`,
+        [level, name, price, dailyProfit, dailyTasks, taskReward, durationDays, isActive],
+      );
+      return inserted.rows[0];
+    });
+    response.status(201).json({ ok: true, ...created });
   } catch (error) {
     next(error);
   }

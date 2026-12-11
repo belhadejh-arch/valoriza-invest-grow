@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Crown, Edit2, CheckCircle2, XCircle, X, RefreshCw, Video, DollarSign } from "lucide-react";
+import { Crown, Edit2, CheckCircle2, XCircle, X, RefreshCw, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { getAdminVipPackages, saveVipPackage } from "@/lib/valoriza-admin.functions";
 import { arabicVipLabel } from "@/lib/arabic-labels";
@@ -15,6 +15,7 @@ export function AdminVipPackagesTab() {
   const [dailyProfit, setDailyProfit] = useState(0.5);
   const [dailyTasks, setDailyTasks] = useState(2);
   const [taskReward, setTaskReward] = useState(0.25);
+  const [durationDays, setDurationDays] = useState(365);
   const [isActive, setIsActive] = useState(true);
 
   const {
@@ -28,15 +29,29 @@ export function AdminVipPackagesTab() {
 
   const saveMutation = useMutation({
     mutationFn: saveVipPackage,
-    onSuccess: () => {
-      toast.success("تم تحديث باقة العضوية المميزة بنجاح");
+    onSuccess: (_result, variables) => {
+      toast.success(variables.id ? "تم تحديث باقة العضوية المميزة بنجاح" : "تمت إضافة باقة VIP بنجاح");
       queryClient.invalidateQueries({ queryKey: ["admin-vip-packages"] });
       queryClient.invalidateQueries({ queryKey: ["investment-data"] });
+      queryClient.invalidateQueries({ queryKey: ["vip-investment"] });
       queryClient.invalidateQueries({ queryKey: ["tasks-data"] });
       setModalOpen(false);
+      setEditingPkg(null);
     },
     onError: (err: any) => toast.error(err.message),
   });
+
+  const handleOpenCreate = () => {
+    setEditingPkg(null);
+    setName("");
+    setPrice(20);
+    setDailyProfit(0.5);
+    setDailyTasks(2);
+    setTaskReward(0.25);
+    setDurationDays(365);
+    setIsActive(true);
+    setModalOpen(true);
+  };
 
   const handleOpenEdit = (pkg: any) => {
     setEditingPkg(pkg);
@@ -45,27 +60,54 @@ export function AdminVipPackagesTab() {
     setDailyProfit(Number(pkg.daily_profit));
     setDailyTasks(pkg.daily_tasks);
     setTaskReward(Number(pkg.task_reward));
+    setDurationDays(Number(pkg.duration_days) || 365);
     setIsActive(pkg.is_active);
     setModalOpen(true);
   };
 
+  const formIsValid =
+    name.trim().length > 0 &&
+    name.trim().length <= 80 &&
+    Number.isFinite(price) &&
+    price > 0 &&
+    Number.isFinite(dailyProfit) &&
+    dailyProfit >= 0 &&
+    Number.isInteger(dailyTasks) &&
+    dailyTasks >= 1 &&
+    Number.isFinite(taskReward) &&
+    taskReward >= 0 &&
+    Number.isInteger(durationDays) &&
+    durationDays >= 1;
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-xs font-extrabold text-foreground">إدارة وتعديل باقات العضوية المميزة</h2>
           <p className="text-[10px] text-muted-foreground">
             تحديد أسعار الترقية، الأرباح اليومية، وعدد المهام لكل مستوى.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => refetch()}
-          className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <RefreshCw className="h-3.5 w-3.5" />
-          <span>تحديث</span>
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            data-testid="button-add-vip-package"
+            onClick={handleOpenCreate}
+            className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl brand-gradient px-3 py-2 text-xs font-black text-primary-foreground shadow-glow"
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            <span>إضافة باقة جديدة</span>
+          </button>
+          <button
+            type="button"
+            data-testid="button-refresh-vip-packages"
+            onClick={() => void refetch()}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>تحديث</span>
+          </button>
+        </div>
       </div>
 
       {isLoading ? (
@@ -145,16 +187,25 @@ export function AdminVipPackagesTab() {
       )}
 
       {/* Edit VIP Package Modal */}
-      {modalOpen && editingPkg && (
+      {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in">
-          <div className="w-full max-w-sm rounded-3xl border border-vip/40 bg-navy-deep p-5 shadow-2xl">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vip-package-modal-title"
+            className="max-h-[90vh] w-full max-w-sm overflow-y-auto rounded-3xl border border-vip/40 bg-navy-deep p-5 shadow-2xl"
+          >
             <div className="flex items-center justify-between pb-3 border-b border-border/60">
-              <h3 className="text-xs font-extrabold text-foreground">
-                تعديل باقة: {editingPkg.name}
+              <h3 id="vip-package-modal-title" className="text-xs font-extrabold text-foreground">
+                {editingPkg ? `تعديل باقة: ${editingPkg.name}` : "إضافة باقة عضوية مميزة"}
               </h3>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                data-testid="button-close-vip-package-modal"
+                onClick={() => {
+                  setModalOpen(false);
+                  setEditingPkg(null);
+                }}
                 className="text-muted-foreground hover:text-foreground"
               >
                 <X className="h-4 w-4" />
@@ -166,6 +217,8 @@ export function AdminVipPackagesTab() {
                 <label className="text-[10px] text-muted-foreground font-bold">اسم الباقة</label>
                 <input
                   type="text"
+                  data-testid="input-vip-package-name"
+                  maxLength={80}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
@@ -177,7 +230,9 @@ export function AdminVipPackagesTab() {
                   <label className="text-[10px] text-muted-foreground font-bold">السعر ($)</label>
                   <input
                     type="number"
-                    step="1"
+                    min="0.01"
+                    step="0.01"
+                    data-testid="input-vip-package-price"
                     value={price}
                     onChange={(e) => setPrice(Number(e.target.value))}
                     className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
@@ -189,7 +244,9 @@ export function AdminVipPackagesTab() {
                   </label>
                   <input
                     type="number"
+                    min="0"
                     step="0.01"
+                    data-testid="input-vip-package-daily-profit"
                     value={dailyProfit}
                     onChange={(e) => setDailyProfit(Number(e.target.value))}
                     className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
@@ -205,6 +262,8 @@ export function AdminVipPackagesTab() {
                   <input
                     type="number"
                     min="1"
+                    step="1"
+                    data-testid="input-vip-package-daily-tasks"
                     value={dailyTasks}
                     onChange={(e) => setDailyTasks(Number(e.target.value))}
                     className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
@@ -216,7 +275,9 @@ export function AdminVipPackagesTab() {
                   </label>
                   <input
                     type="number"
+                    min="0"
                     step="0.01"
+                    data-testid="input-vip-package-task-reward"
                     value={taskReward}
                     onChange={(e) => setTaskReward(Number(e.target.value))}
                     className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
@@ -224,10 +285,26 @@ export function AdminVipPackagesTab() {
                 </div>
               </div>
 
+              <div>
+                <label className="text-[10px] text-muted-foreground font-bold">
+                  مدة الباقة (بالأيام)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  data-testid="input-vip-package-duration"
+                  value={durationDays}
+                  onChange={(e) => setDurationDays(Number(e.target.value))}
+                  className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-foreground focus:border-cyan-glow focus:outline-none"
+                />
+              </div>
+
               <div className="flex items-center gap-2 pt-2">
                 <input
                   type="checkbox"
                   id="pkg-is-active"
+                  data-testid="input-vip-package-active"
                   checked={isActive}
                   onChange={(e) => setIsActive(e.target.checked)}
                   className="h-4 w-4 rounded border-border text-cyan-glow focus:ring-0"
@@ -239,21 +316,27 @@ export function AdminVipPackagesTab() {
 
               <button
                 type="button"
-                disabled={saveMutation.isPending}
+                data-testid="button-save-vip-package"
+                disabled={saveMutation.isPending || !formIsValid}
                 onClick={() =>
                   saveMutation.mutate({
-                    id: editingPkg.id,
-                    name,
+                    ...(editingPkg ? { id: editingPkg.id } : {}),
+                    name: name.trim(),
                     price,
                     dailyProfit,
                     dailyTasks,
                     taskReward,
+                    durationDays,
                     isActive,
                   })
                 }
                 className="w-full mt-3 rounded-xl brand-gradient py-2.5 text-xs font-black text-primary-foreground shadow-glow disabled:opacity-50"
               >
-                {saveMutation.isPending ? "جارٍ الحفظ..." : "حفظ التعديلات"}
+                {saveMutation.isPending
+                  ? "جارٍ الحفظ..."
+                  : editingPkg
+                    ? "حفظ التعديلات"
+                    : "إضافة الباقة"}
               </button>
             </div>
           </div>
