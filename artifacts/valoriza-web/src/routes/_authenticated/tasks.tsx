@@ -77,6 +77,9 @@ function TasksPage() {
         queryClient.invalidateQueries({ queryKey: ["rewards"] });
         queryClient.invalidateQueries({ queryKey: ["financial-records"] });
         setActiveWatchTask(null);
+      } else if (result.reason === "TASKS_DISABLED") {
+        queryClient.invalidateQueries({ queryKey: ["tasks-data"] });
+        setActiveWatchTask(null);
       } else {
         if (result.reason === "DAILY_LIMIT_REACHED") {
           toast.error(t("tasks.limitReached"));

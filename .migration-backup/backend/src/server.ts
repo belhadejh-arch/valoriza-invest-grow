@@ -183,6 +183,29 @@ function number(value: unknown) {
   return Number(value ?? 0);
 }
 
+function isTrialPeriodActive(
+  profile:
+    | {
+        vip_level?: number | null;
+        trial_active?: boolean | null;
+        trial_started_at?: Date | string | null;
+        trial_expires_at?: Date | string | null;
+      }
+    | undefined,
+  completedTasks: number,
+) {
+  const expiresAt = profile?.trial_expires_at
+    ? new Date(profile.trial_expires_at).getTime()
+    : null;
+  return Boolean(
+    number(profile?.vip_level) === 0 &&
+      profile?.trial_active &&
+      profile.trial_started_at &&
+      completedTasks < TRIAL_TASK_LIMIT &&
+      (expiresAt === null || expiresAt > Date.now()),
+  );
+}
+
 type MaturedInvestment = {
   id: string;
   user_id: string;
@@ -1652,14 +1675,42 @@ app.post("/api/app/withdrawal", async (request, response, next) => {
 app.get("/api/app/tasks", async (request, response, next) => {
   try {
     const user = (request as express.Request & { authUser: { id: string } }).authUser;
-    const settings = await getSettings();
-    const walletRes = await query("SELECT balance FROM wallets WHERE user_id=$1", [user.id]);
+    const [settings, walletRes, profile] = await Promise.all([
+      getSettings(),
+      query("SELECT balance FROM wallets WHERE user_id=$1", [user.id]),
+      query<{
+        vip_level: number;
+        trial_active: boolean;
+        trial_started_at: Date | null;
+        trial_expires_at: Date | null;
+      }>("SELECT vip_level,trial_active,trial_started_at,trial_expires_at FROM profiles WHERE id=$1", [
+        user.id,
+      ]),
+    ]);
     const currentBalance = number(walletRes.rows[0]?.balance);
+    const profileRow = profile.rows[0];
+    const trialStartedAt = profileRow?.trial_started_at ?? null;
+    const mayBeActiveTrial = Boolean(
+      number(profileRow?.vip_level) === 0 &&
+        profileRow?.trial_active &&
+        trialStartedAt &&
+        (!profileRow?.trial_expires_at ||
+          new Date(profileRow.trial_expires_at).getTime() > Date.now()),
+    );
+    const completedTrialTasks = mayBeActiveTrial
+      ? await query<{ count: number }>(
+          "SELECT count(*)::int AS count FROM task_completions WHERE user_id=$1 AND completed_at >= $2",
+          [user.id, trialStartedAt],
+        )
+      : null;
+    const trialTasksCompleted = number(completedTrialTasks?.rows[0]?.count);
+    const trialActive = isTrialPeriodActive(profileRow, trialTasksCompleted);
+    const vipLevel = number(profileRow?.vip_level);
 
-    if (settings.tasks_enabled === "false") {
+    if (settings.tasks_enabled === "false" && !trialActive) {
       return response.json({
-        vipLevel: 0,
-        vipName: "العضوية المميزة",
+        vipLevel,
+        vipName: vipLevel ? `المستوى المميز ${vipLevel}` : "العضوية المميزة",
         isTrial: false,
         videoCommission: 0,
         dailyLimit: 0,
@@ -1674,14 +1725,10 @@ app.get("/api/app/tasks", async (request, response, next) => {
       });
     }
 
-    const [tasks, completions, profile, plans] = await Promise.all([
+    const [tasks, completions, plans] = await Promise.all([
       query("SELECT * FROM tasks WHERE is_active=true ORDER BY sort_order"),
       query(
         "SELECT task_id FROM task_completions WHERE user_id=$1 AND completion_date=current_date",
-        [user.id],
-      ),
-      query(
-        "SELECT vip_level,trial_active,trial_started_at,trial_expires_at FROM profiles WHERE id=$1",
         [user.id],
       ),
       query("SELECT * FROM vip_packages WHERE level=(SELECT vip_level FROM profiles WHERE id=$1)", [
@@ -1690,25 +1737,6 @@ app.get("/api/app/tasks", async (request, response, next) => {
     ]);
     const completed = new Set(completions.rows.map((row) => row.task_id));
     const plan = plans.rows[0];
-    const vipLevel = number(profile.rows[0]?.vip_level);
-    const trialStartedAt = profile.rows[0]?.trial_started_at ?? null;
-    const completedTrialTasks = trialStartedAt
-      ? await query<{ count: number }>(
-          "SELECT count(*)::int AS count FROM task_completions WHERE user_id=$1 AND completed_at >= $2",
-          [user.id, trialStartedAt],
-        )
-      : null;
-    const trialTasksCompleted = number(completedTrialTasks?.rows[0]?.count);
-    const trialExpiredByDate =
-      profile.rows[0]?.trial_expires_at != null &&
-      new Date(profile.rows[0].trial_expires_at).getTime() <= Date.now();
-    const trialActive = Boolean(
-      vipLevel === 0 &&
-        profile.rows[0]?.trial_active &&
-        trialStartedAt &&
-        trialTasksCompleted < TRIAL_TASK_LIMIT &&
-        !trialExpiredByDate,
-    );
     const trialStatus = !trialStartedAt ? "not_started" : trialActive ? "active" : "expired";
     const reward = vipLevel ? number(plan?.task_reward) : trialActive ? 0.5 : 0;
     const limit = vipLevel ? number(plan?.daily_tasks) : trialActive ? 3 : 0;
@@ -1763,16 +1791,8 @@ app.get("/api/app/tasks", async (request, response, next) => {
 app.post("/api/app/tasks/complete", async (request, response, next) => {
   try {
     const user = (request as express.Request & { authUser: { id: string } }).authUser;
-    const settings = await getSettings();
-    if (settings.tasks_enabled === "false") {
-      return response.json({ ok: false, reason: "TASKS_DISABLED", message: "لا توجد مهام اليوم" });
-    }
     const { taskId, watchedSeconds } = request.body ?? {};
     const result = await withTransaction(async (client) => {
-      const task = await client.query("SELECT id FROM tasks WHERE id=$1 AND is_active=true", [
-        taskId,
-      ]);
-      if (!task.rowCount) return { ok: false, reason: "TASK_NOT_FOUND" };
       const profile = await client.query<{
         vip_level: number;
         trial_active: boolean;
@@ -1785,24 +1805,34 @@ app.post("/api/app/tasks/complete", async (request, response, next) => {
       const profileRow = profile.rows[0];
       if (!profileRow) return { ok: false, reason: "TRIAL_NOT_ACTIVE" };
       const vipLevel = number(profileRow.vip_level);
-      let trialTasksCompleted = 0;
-      if (vipLevel === 0 && profileRow.trial_started_at) {
-        const trialCount = await client.query<{ count: number }>(
-          "SELECT count(*)::int AS count FROM task_completions WHERE user_id=$1 AND completed_at >= $2",
-          [user.id, profileRow.trial_started_at],
-        );
-        trialTasksCompleted = number(trialCount.rows[0]?.count);
-      }
-      const trialExpiredByDate =
-        profileRow.trial_expires_at != null &&
-        new Date(profileRow.trial_expires_at).getTime() <= Date.now();
-      const trialActive = Boolean(
+      const mayBeActiveTrial = Boolean(
         vipLevel === 0 &&
           profileRow.trial_active &&
           profileRow.trial_started_at &&
-          trialTasksCompleted < TRIAL_TASK_LIMIT &&
-          !trialExpiredByDate,
+          (!profileRow.trial_expires_at ||
+            new Date(profileRow.trial_expires_at).getTime() > Date.now()),
       );
+      const trialCount = mayBeActiveTrial
+        ? await client.query<{ count: number }>(
+            "SELECT count(*)::int AS count FROM task_completions WHERE user_id=$1 AND completed_at >= $2",
+            [user.id, profileRow.trial_started_at],
+          )
+        : null;
+      const trialTasksCompleted = number(trialCount?.rows[0]?.count);
+      const trialActive = isTrialPeriodActive(profileRow, trialTasksCompleted);
+      const taskSetting = await client.query<{ value: string }>(
+        "SELECT value FROM platform_settings WHERE key='tasks_enabled' FOR SHARE",
+      );
+      const tasksGloballyEnabled = taskSetting.rows[0]?.value !== "false";
+      if (!tasksGloballyEnabled && !trialActive) {
+        return { ok: false, reason: "TASKS_DISABLED" };
+      }
+
+      const task = await client.query("SELECT id FROM tasks WHERE id=$1 AND is_active=true", [
+        taskId,
+      ]);
+      if (!task.rowCount) return { ok: false, reason: "TASK_NOT_FOUND" };
+
       if (vipLevel === 0 && !trialActive) {
         if (profileRow.trial_active) {
           await client.query("UPDATE profiles SET trial_active=false WHERE id=$1", [user.id]);
