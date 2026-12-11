@@ -11,7 +11,12 @@ function getJwtSecret(): string {
 }
 const JWT_SECRET = getJwtSecret();
 
-const SESSION_DAYS = Number(process.env.SESSION_DAYS ?? 30);
+const configuredSessionDays = Number(process.env.SESSION_DAYS ?? 30);
+const SESSION_DAYS =
+  Number.isSafeInteger(configuredSessionDays) && configuredSessionDays > 0
+    ? configuredSessionDays
+    : 30;
+const SESSION_RENEWAL_WINDOW_MS = Math.max(1, Math.ceil(SESSION_DAYS / 4)) * 24 * 60 * 60 * 1000;
 export const SESSION_COOKIE = "valoriza_session";
 
 const EMAIL_FORMAT_CODEPOINT_RANGES: Array<[number, number]> = [
@@ -110,14 +115,17 @@ export async function getAuthUser(request: Request): Promise<AuthUser | null> {
   if (!token) return null;
   let userId: string;
   try {
-    const payload = jwt.verify(token, JWT_SECRET) as { sub?: string };
+    // The database expiry is the revocable, rolling session lifetime. JWT
+    // expiry is not authoritative so active sessions can renew without
+    // replacing the browser token or disrupting parallel requests.
+    const payload = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true }) as { sub?: string };
     if (!payload.sub) return null;
     userId = payload.sub;
   } catch {
     return null;
   }
   // A database outage is a service error, not an invalid password/session.
-  const result = await query<AuthUser>(
+  const result = await query<AuthUser & { expires_at: Date | string }>(
       `SELECT u.id, u.email, COALESCE(p.username, split_part(u.email, '@', 1)) AS username,
               CASE
                 WHEN lower(btrim(translate(u.email, $3, ''))) = $2
@@ -128,8 +136,9 @@ export async function getAuthUser(request: Request): Promise<AuthUser | null> {
                    ORDER BY role LIMIT 1),
                   'user'
                 )
-              END AS role
-       FROM users u LEFT JOIN profiles p ON p.id = u.id
+               END AS role,
+               s.expires_at
+        FROM users u LEFT JOIN profiles p ON p.id = u.id
        JOIN sessions s ON s.user_id = u.id
        WHERE u.id = $1 AND s.token_hash = $4 AND s.expires_at > now()`,
        [
@@ -139,7 +148,21 @@ export async function getAuthUser(request: Request): Promise<AuthUser | null> {
          hashToken(token),
        ],
     );
-  return result.rows[0] ?? null;
+  const session = result.rows[0];
+  if (!session) return null;
+
+  if (new Date(session.expires_at).getTime() <= Date.now() + SESSION_RENEWAL_WINDOW_MS) {
+    await query(
+      `UPDATE sessions
+       SET expires_at = now() + ($2 || ' days')::interval
+       WHERE token_hash = $1
+         AND expires_at > now()
+         AND expires_at <= now() + ($3::double precision * interval '1 millisecond')`,
+      [hashToken(token), SESSION_DAYS, SESSION_RENEWAL_WINDOW_MS],
+    );
+  }
+  const { expires_at: _expiresAt, ...user } = session;
+  return user;
 }
 
 export async function requireAuth(request: Request): Promise<AuthUser> {

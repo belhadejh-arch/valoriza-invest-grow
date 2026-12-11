@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
+import jwt from "jsonwebtoken";
 import serverless from "serverless-http";
 
 // Exercise the real registration/login handlers through the Netlify adapter.
@@ -54,9 +55,50 @@ test("registration accepts simple passwords and reports the actual invalid field
         // Newly registered sessions must immediately authorize every affected page.
         for (const path of ["/api/app/home", "/api/app/account", "/api/app/investment", "/api/app/tasks"]) {
           const page = await request(path, undefined, signup.data.token, { cookie: "valoriza_session=stale-cookie" });
-          assert.equal(page.status, 200, `${path} must accept the freshly issued bearer`);
+          assert.equal(
+            page.status,
+            200,
+            `${path} must accept the freshly issued bearer: ${JSON.stringify(page.data)}`,
+          );
           assert.match(page.headers.get("cache-control") ?? "", /no-store/);
         }
+        const sessionSecret = process.env.JWT_SECRET || process.env.SESSION_SECRET;
+        assert.ok(sessionSecret, "auth tests require the configured session secret");
+        const expiredToken = jwt.sign(
+          { sub: signup.data.user.id, jti: randomUUID() },
+          sessionSecret,
+          { expiresIn: -60 },
+        );
+        assert.equal(
+          (jwt.verify(expiredToken, sessionSecret, { ignoreExpiration: true }) as jwt.JwtPayload).sub,
+          signup.data.user.id,
+          "test token must retain a valid signature after expiry",
+        );
+        const expiredTokenHash = createHash("sha256").update(expiredToken).digest("hex");
+        await pool.query(
+          "INSERT INTO sessions (user_id,token_hash,expires_at) VALUES ($1,$2,now()+interval '1 day')",
+          [signup.data.user.id, expiredTokenHash],
+        );
+        const insertedSession = await pool.query(
+          "SELECT user_id,expires_at FROM sessions WHERE token_hash=$1",
+          [expiredTokenHash],
+        );
+        assert.equal(insertedSession.rows[0]?.user_id, signup.data.user.id);
+        assert.ok(insertedSession.rows[0]?.expires_at > new Date());
+        const activeExpiredJwt = await request("/api/app/home", undefined, expiredToken);
+        assert.equal(
+          activeExpiredJwt.status,
+          200,
+          `an active DB session must survive JWT expiry: ${JSON.stringify(activeExpiredJwt.data)}`,
+        );
+        const renewedSession = await pool.query<{ expires_at: Date }>(
+          "SELECT expires_at FROM sessions WHERE token_hash=$1",
+          [expiredTokenHash],
+        );
+        assert.ok(
+          renewedSession.rows[0]?.expires_at.getTime() > Date.now() + 20 * 24 * 60 * 60 * 1000,
+          "active use should renew the database session lifetime",
+        );
         const bind = await request(
           "/api/app/withdrawal/address",
           { network: "TRC20", address: `T${"A".repeat(33)}` },
