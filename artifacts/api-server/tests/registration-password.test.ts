@@ -99,6 +99,21 @@ test("registration accepts simple passwords and reports the actual invalid field
           renewedSession.rows[0]?.expires_at.getTime() > Date.now() + 20 * 24 * 60 * 60 * 1000,
           "active use should renew the database session lifetime",
         );
+        const revokedToken = jwt.sign(
+          { sub: signup.data.user.id, jti: randomUUID() },
+          sessionSecret,
+          { expiresIn: "1d" },
+        );
+        const revokedTokenHash = createHash("sha256").update(revokedToken).digest("hex");
+        await pool.query(
+          "INSERT INTO sessions (user_id,token_hash,expires_at) VALUES ($1,$2,now()-interval '1 day')",
+          [signup.data.user.id, revokedTokenHash],
+        );
+        assert.equal(
+          (await request("/api/app/home", undefined, revokedToken)).status,
+          401,
+          "database-expired sessions must remain rejected",
+        );
         const bind = await request(
           "/api/app/withdrawal/address",
           { network: "TRC20", address: `T${"A".repeat(33)}` },
