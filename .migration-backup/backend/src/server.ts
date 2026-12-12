@@ -816,7 +816,7 @@ app.post("/api/auth/register", async (request, response, next) => {
 
 app.post("/api/auth/change-password", async (request, response, next) => {
   try {
-    const user = await requireAuth(request);
+    const user = await requireAuth(request, response);
     const { newPassword } = request.body ?? {};
     if (!newPassword || typeof newPassword !== "string" || newPassword.length < 6) {
       return response
@@ -932,7 +932,7 @@ app.post("/api/auth/logout", async (request, response, next) => {
 
 app.post("/api/auth/password", async (request, response, next) => {
   try {
-    const user = await requireAuth(request);
+    const user = await requireAuth(request, response);
     const password = String(request.body?.password ?? "");
     if (password.length < 8) return response.status(400).json({ message: "PASSWORD_TOO_SHORT" });
     await query("UPDATE users SET password_hash = $1 WHERE id = $2", [
@@ -947,7 +947,7 @@ app.post("/api/auth/password", async (request, response, next) => {
 
 app.get("/api/auth/session", async (request, response, next) => {
   try {
-    const user = await getAuthUser(request);
+    const user = await getAuthUser(request, response);
     if (!user) clearSessionCookie(response);
     response.json({ session: user ? { user } : null });
   } catch (error) {
@@ -961,7 +961,7 @@ async function userRoute(
   next: express.NextFunction,
 ) {
   try {
-    const user = await requireAuth(request);
+    const user = await requireAuth(request, response);
     await ensureUserRows(user.id);
     (request as express.Request & { authUser: typeof user }).authUser = user;
     next();
@@ -2144,9 +2144,9 @@ app.post("/api/app/notifications/read", async (request, response, next) => {
   }
 });
 
-app.use("/api/admin", async (request, _response, next) => {
+app.use("/api/admin", async (request, response, next) => {
   try {
-    const user = await requireAdmin(request);
+    const user = await requireAdmin(request, response);
     (request as express.Request & { authUser: typeof user }).authUser = user;
     next();
   } catch (error) {

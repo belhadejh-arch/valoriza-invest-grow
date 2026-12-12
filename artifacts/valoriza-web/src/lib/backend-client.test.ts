@@ -21,7 +21,12 @@ test("protected requests keep the real session despite blocked storage and expir
       assert.equal(options?.cache, "no-store");
       return Response.json({ ok: true });
     };
-    assert.deepEqual(await backendRequest("/api/app/home"), { ok: true });
+    const navigationResults = await Promise.all(
+      ["/api/app/home", "/api/app/account", "/api/app/investment", "/api/app/tasks"].map((path) =>
+        backendRequest(path),
+      ),
+    );
+    assert.equal(navigationResults.length, 4);
     assert.equal(getStoredToken(), "server-issued-token");
 
     // A late rejection from a previous account cannot expire the new one.
@@ -65,6 +70,10 @@ test("protected requests keep the real session despite blocked storage and expir
     assert.equal(getStoredToken(), "new-account-token");
     assert.equal(expired, 0, "a failed session check must preserve the current token");
 
+    globalThis.fetch = async () => Response.json({ ok: true });
+    assert.deepEqual(await backendRequest("/api/app/home"), { ok: true });
+    assert.equal(getStoredToken(), "new-account-token", "the same session must recover after connectivity returns");
+
     setStoredToken("previous-account-token");
     let finishSessionCheck!: (response: Response) => void;
     let markSessionCheckStarted!: () => void;
@@ -89,12 +98,44 @@ test("protected requests keep the real session despite blocked storage and expir
     assert.equal(expired, 0, "a late confirmation must not expire a newly selected account");
 
     setStoredToken("revoked-session-token");
-    globalThis.fetch = async () => Response.json({ message: "UNAUTHORIZED" }, { status: 401 });
-    await assert.rejects(backendRequest("/api/app/home"), (error: BackendRequestError) => error.code === "UNAUTHORIZED");
+    let concurrentSessionChecks = 0;
+    let finishConcurrentCheck!: (response: Response) => void;
+    let markConcurrentCheckStarted!: () => void;
+    const concurrentCheckStarted = new Promise<void>((resolve) => {
+      markConcurrentCheckStarted = resolve;
+    });
+    globalThis.fetch = async (url) => {
+      if (String(url).endsWith("/api/auth/session")) {
+        concurrentSessionChecks += 1;
+        markConcurrentCheckStarted();
+        return new Promise<Response>((resolve) => {
+          finishConcurrentCheck = resolve;
+        });
+      }
+      return Response.json({ message: "UNAUTHORIZED" }, { status: 401 });
+    };
+    const concurrentRequests = Promise.all([
+      "/api/app/home",
+      "/api/app/account",
+      "/api/app/investment",
+      "/api/app/tasks",
+    ].map(async (path) => {
+      try {
+        await backendRequest(path);
+        return null;
+      } catch (error) {
+        return error;
+      }
+    }));
+    await concurrentCheckStarted;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.equal(concurrentSessionChecks, 1, "concurrent 401 responses must share a single session check");
+    finishConcurrentCheck(Response.json({ session: null }));
+    const concurrentResults = await concurrentRequests;
+    assert.ok(concurrentResults.every((error) => error instanceof BackendRequestError));
     assert.equal(getStoredToken(), null);
     assert.equal(expired, 1);
-    await assert.rejects(backendRequest("/api/app/home"));
-    assert.equal(expired, 1, "parallel rejected requests must report expiry once");
+    assert.equal(concurrentSessionChecks, 1);
 
     let calls = 0;
     globalThis.fetch = async () => { calls += 1; throw new TypeError("network interrupted"); };

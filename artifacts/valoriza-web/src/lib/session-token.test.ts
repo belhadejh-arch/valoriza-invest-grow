@@ -41,3 +41,20 @@ test("working storage still follows account changes and logout from another tab"
   token = null;
   assert.equal(store.get(), null);
 });
+
+test("the server-issued token is restored by a fresh page instance", () => {
+  const persisted = new Map<string, string>();
+  const storage = () => ({
+    getItem: (key: string) => persisted.get(key) ?? null,
+    setItem: (key: string, value: string) => persisted.set(key, value),
+    removeItem: (key: string) => persisted.delete(key),
+  });
+
+  const firstPage = createTokenStore(storage);
+  firstPage.set("persisted-session-token");
+
+  for (let reload = 0; reload < 5; reload += 1) {
+    const reloadedPage = createTokenStore(storage);
+    assert.equal(reloadedPage.get(), "persisted-session-token");
+  }
+});

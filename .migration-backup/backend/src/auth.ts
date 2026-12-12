@@ -110,7 +110,10 @@ export async function destroySession(request: Request, response: Response) {
   clearSessionCookie(response);
 }
 
-export async function getAuthUser(request: Request): Promise<AuthUser | null> {
+export async function getAuthUser(
+  request: Request,
+  response?: Response,
+): Promise<AuthUser | null> {
   const token = requestToken(request);
   if (!token) return null;
   let userId: string;
@@ -162,11 +165,14 @@ export async function getAuthUser(request: Request): Promise<AuthUser | null> {
     );
   }
   const { expires_at: _expiresAt, ...user } = session;
+  // Keep the fallback HttpOnly cookie aligned with the rolling database
+  // session so a page reload still works when browser storage is unavailable.
+  if (response) setSessionCookie(response, token);
   return user;
 }
 
-export async function requireAuth(request: Request): Promise<AuthUser> {
-  const user = await getAuthUser(request);
+export async function requireAuth(request: Request, response?: Response): Promise<AuthUser> {
+  const user = await getAuthUser(request, response);
   if (!user) {
     const error = new Error("UNAUTHORIZED");
     (error as Error & { status?: number }).status = 401;
@@ -175,8 +181,8 @@ export async function requireAuth(request: Request): Promise<AuthUser> {
   return user;
 }
 
-export async function requireAdmin(request: Request): Promise<AuthUser> {
-  const user = await requireAuth(request);
+export async function requireAdmin(request: Request, response?: Response): Promise<AuthUser> {
+  const user = await requireAuth(request, response);
   if (user.role !== "admin") {
     const error = new Error("FORBIDDEN");
     (error as Error & { status?: number }).status = 403;
