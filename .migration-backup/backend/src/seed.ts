@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { closeDb, query, withTransaction } from "./db.js";
 import { hashPassword } from "./auth.js";
+import { ensureSeedAccount } from "./seed-accounts.js";
 
 const adminEmail = (process.env.ADMIN_EMAIL || "adminvaloriza@vercel.com").trim().toLowerCase();
 const adminPassword = process.env.ADMIN_PASSWORD;
@@ -18,20 +19,8 @@ const adminHash = await hashPassword(adminPassword);
 const userHash = await hashPassword(userPassword);
 
 await withTransaction(async (client) => {
-  const admin = await client.query<{ id: string }>(
-    `INSERT INTO users (email, password_hash) VALUES ($1, $2)
-     ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash
-     RETURNING id`,
-    [adminEmail, adminHash],
-  );
-  const user = await client.query<{ id: string }>(
-    `INSERT INTO users (email, password_hash) VALUES ($1, $2)
-     ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash
-     RETURNING id`,
-    [userEmail, userHash],
-  );
-  const adminId = admin.rows[0].id;
-  const userId = user.rows[0].id;
+  const adminId = await ensureSeedAccount(client, adminEmail, adminHash);
+  const userId = await ensureSeedAccount(client, userEmail, userHash);
 
   await client.query(
     `INSERT INTO profiles (id, username, email, referral_code)

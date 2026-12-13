@@ -71,10 +71,6 @@ app.use("/api", (_request, response, next) => {
 
 app.post("/api/auth/admin-password-reset", async (request, response, next) => {
   try {
-    if (process.env.ADMIN_PASSWORD_SYNC === "true") {
-      response.status(503).json({ message: "ADMIN_PASSWORD_SYNC_ACTIVE" });
-      return;
-    }
     const { code: submittedCode, newPassword } = request.body ?? {};
     const code = typeof submittedCode === "string" ? submittedCode.trim() : submittedCode;
     const configuredCode = process.env.ADMIN_PASSWORD_RESET_CODE?.trim();
@@ -3082,18 +3078,24 @@ async function initDatabase() {
     await ensureDailyRewardSchema();
     await ensureWalletLedgerSchema();
     await ensureAdminPasswordResetSchema();
-    // Ensure default primary admin user exists and is linked
+    // Environment passwords only bootstrap missing accounts. Existing hashes
+    // remain database-authoritative across serverless cold starts.
     const adminEmail = normalizeEmail(process.env.ADMIN_EMAIL || "adminvaloriza@vercel.com");
     const adminPassword = process.env.ADMIN_PASSWORD;
     const syncAdminPassword = process.env.ADMIN_PASSWORD_SYNC === "true";
-    if (syncAdminPassword && !adminPassword) {
+    const previousAdminEmail = process.env.ADMIN_PREVIOUS_EMAIL?.trim();
+    const migrateAdminIdentity = syncAdminPassword && Boolean(previousAdminEmail);
+    if (migrateAdminIdentity && !adminPassword) {
       throw new Error("ADMIN_PASSWORD_SYNC requires ADMIN_PASSWORD to be configured.");
     }
-    if (syncAdminPassword && adminPassword && Buffer.byteLength(adminPassword, "utf8") > 72) {
-      throw new Error("ADMIN_PASSWORD_SYNC requires an ADMIN_PASSWORD of at most 72 UTF-8 bytes.");
+    if (
+      migrateAdminIdentity &&
+      adminPassword &&
+      Buffer.byteLength(adminPassword, "utf8") > 72
+    ) {
+      throw new Error("ADMIN_PASSWORD must be at most 72 UTF-8 bytes.");
     }
-    const previousAdminEmail = process.env.ADMIN_PREVIOUS_EMAIL;
-    if (syncAdminPassword && adminPassword && previousAdminEmail) {
+    if (migrateAdminIdentity && adminPassword && previousAdminEmail) {
       const changed = await withTransaction((client) =>
         recoverPrimaryAdmin(client, {
           previousEmail: previousAdminEmail,
@@ -3107,14 +3109,14 @@ async function initDatabase() {
         );
       }
     }
-    const adminCheck = await query<{ id: string; password_hash: string; profile_id: string | null }>(
-      `SELECT u.id, u.password_hash, p.id AS profile_id FROM users u
+    const adminCheck = await query<{ id: string; profile_id: string | null }>(
+      `SELECT u.id, p.id AS profile_id FROM users u
        LEFT JOIN profiles p ON p.id=u.id
        WHERE lower(btrim(translate(u.email, $2, ''))) = $1`,
       [adminEmail, EMAIL_FORMAT_CHARACTERS],
     );
     if (adminCheck.rows.length > 1) {
-      throw new Error("Primary admin email matches multiple accounts; refusing password sync.");
+      throw new Error("Primary admin email matches multiple accounts; refusing to choose an account.");
     }
     let adminId = adminCheck.rows[0]?.id;
 
@@ -3131,6 +3133,9 @@ async function initDatabase() {
         "[AUTH_ADMIN_CONFIGURATION_MISMATCH] configured admin account is missing or incomplete; existing accounts remain available; use explicit admin recovery",
       );
     } else if (!adminId && adminPassword) {
+      if (Buffer.byteLength(adminPassword, "utf8") > 72) {
+        throw new Error("ADMIN_PASSWORD must be at most 72 UTF-8 bytes.");
+      }
       const adminHash = await hashPassword(adminPassword);
       adminId = await withTransaction(async (client) => {
         const res = await client.query<{ id: string }>(
@@ -3152,23 +3157,6 @@ async function initDatabase() {
     } else if (!adminId) {
       console.warn("Primary admin provisioning skipped because ADMIN_PASSWORD is not configured.");
     } else {
-      if (
-        syncAdminPassword &&
-        adminPassword &&
-        !(await verifyPassword(adminPassword, adminCheck.rows[0].password_hash).catch(() => false))
-      ) {
-        const adminHash = await hashPassword(adminPassword);
-        await withTransaction(async (client) => {
-          await client.query("UPDATE users SET password_hash = $1 WHERE id = $2", [
-            adminHash,
-            adminId,
-          ]);
-          await client.query("DELETE FROM sessions WHERE user_id = $1", [adminId]);
-        });
-        console.warn(
-          "[AUTH_ADMIN_PASSWORD_SYNC] configured primary admin password applied; sessions revoked",
-        );
-      }
       await withTransaction(async (client) => {
         await client.query(
           "INSERT INTO user_roles (user_id, role) VALUES ($1, 'admin') ON CONFLICT (user_id, role) DO NOTHING",

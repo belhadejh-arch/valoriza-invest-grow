@@ -61,7 +61,6 @@ function AdminPasswordResetPage() {
           RESET_TOO_MANY_ATTEMPTS: "تم إيقاف المحاولات مؤقتاً. حاول بعد 15 دقيقة.",
           RESET_CODE_ALREADY_USED: "استُخدم هذا الرمز. أنشئ رمزاً جديداً في Netlify.",
           ADMIN_RESET_NOT_CONFIGURED: "لم يكتمل إعداد الاستعادة في Netlify بعد.",
-          ADMIN_PASSWORD_SYNC_ACTIVE: "أوقف مزامنة كلمة المرور القديمة في Netlify ثم أعد نشر الموقع.",
           ADMIN_ACCOUNT_UNAVAILABLE: "تعذر العثور على حساب الإدارة المحدد في إعدادات الخادم.",
           INVALID_RESET_CODE_INPUT: "لم يصل رمز الاستعادة كاملاً أو تجاوز الحد المسموح. أعد إدخاله.",
           RESET_PASSWORD_TOO_SHORT: "كلمة المرور الجديدة يجب أن تكون 12 حرفاً على الأقل.",

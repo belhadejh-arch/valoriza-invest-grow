@@ -51,6 +51,10 @@ export async function recoverPrimaryAdmin(
   if (!account) {
     throw new Error("Admin recovery stopped: the existing admin account was not found.");
   }
+  // Recovery is a one-time migration from the old identity. Once that old
+  // email is gone, an environment password must not overwrite later manual
+  // password changes on every serverless cold start.
+  if (!previous[0] || previousEmail === email) return false;
   const membership = await client.query(
     `SELECT user_id FROM user_roles WHERE user_id=$1 AND role='admin'
      UNION SELECT user_id FROM admin_users WHERE user_id=$1`,
