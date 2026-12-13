@@ -8,4 +8,5 @@
 - [Real operational data](operational-data-policy.md) — show actual records and configured addresses; never make an unconfigured financial service look operational with sample data.
 - [Withdrawal address reuse](withdrawal-address-policy.md) — bind once per account and reuse the saved destination across withdrawals and sign-ins.
 - [Admin multi-device sessions](admin-multi-device-sessions.md) — keep at least four independent administrator sessions valid across devices.
+- [Referral commission ancestry](referral-commission-source.md) — derive payout levels from the profile sponsor chain, not incomplete referral rows.
 - [استعادة شكل المنصة](restoration-scope.md) — مرجع الشكل المطلوب هو 25 نوفمبر 2026؛ استعادة الواجهة لا تعني استرجاع البيانات المالية.

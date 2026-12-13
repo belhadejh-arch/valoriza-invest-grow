@@ -16,6 +16,7 @@ import { creditDailyReward } from "./daily-reward.js";
 import { recordWalletChange } from "./wallet-ledger.js";
 import { referralRate } from "./referral-rates.js";
 import { findReferralOwner, normalizeReferralCode } from "./referral-codes.js";
+import { loadReferralAncestors } from "./referral-ancestors.js";
 import { recoverPrimaryAdmin } from "./primary-admin-recovery.js";
 import { resetPrimaryAdminPasswordWithCode } from "./admin-password-reset.js";
 import { createJsonBodyParser } from "./json-body.js";
@@ -644,10 +645,7 @@ async function distributeReferralCommissions(
     3: referralRate(settings.referral_rate_l3, 0.01),
   };
 
-  const refs = await client.query<{ referrer_id: string; level: number }>(
-    "SELECT referrer_id, level FROM referrals WHERE referred_id = $1 ORDER BY level ASC",
-    [userId],
-  );
+  const refs = await loadReferralAncestors(client, userId);
 
   const userProfile = await client.query<{ username: string }>(
     "SELECT username FROM profiles WHERE id = $1",
@@ -655,7 +653,7 @@ async function distributeReferralCommissions(
   );
   const referredUsername = userProfile.rows[0]?.username || "عضو في فريقك";
 
-  for (const row of refs.rows) {
+  for (const row of refs) {
     const rate = rates[row.level] ?? 0;
     if (rate > 0) {
       const commission = Math.round(baseAmount * rate * 100) / 100;
@@ -1372,7 +1370,7 @@ app.post("/api/app/vip/purchase", async (request, response, next) => {
       ]);
       if (!plan.rowCount) return { ok: false, reason: "PACKAGE_NOT_FOUND" };
       const expires = new Date(Date.now() + plan.rows[0].duration_days * 86400000);
-      const purchaseTransaction = await changeBalance(
+      await changeBalance(
         client,
         user.id,
         -number(plan.rows[0].price),
@@ -1388,13 +1386,6 @@ app.post("/api/app/vip/purchase", async (request, response, next) => {
       await client.query(
         "UPDATE profiles SET vip_level=$1,vip_expires_at=$2, wheel_spins_available = COALESCE(wheel_spins_available, 0) + 1, updated_at = now() WHERE id=$3",
         [level, expires, user.id],
-      );
-      await distributeReferralCommissions(
-        client,
-        user.id,
-        number(plan.rows[0].price),
-        purchaseTransaction.transactionId,
-        `عمولة تفعيل ${plan.rows[0].name}`,
       );
       const wallet = await client.query("SELECT balance FROM wallets WHERE user_id=$1", [user.id]);
       return { ok: true, vipLevel: level, newBalance: number(wallet.rows[0]?.balance) };
