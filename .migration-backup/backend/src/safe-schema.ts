@@ -8,6 +8,23 @@ export async function ensureWalletLedgerSchema() {
   await pool.query(walletLedgerSchemaSql);
 }
 
+export async function ensureWithdrawalAddressOwnershipSchema() {
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS withdrawal_addresses_canonical_owner_idx
+      ON withdrawal_addresses (
+        (CASE WHEN network IN ('ERC20', 'BEP20')
+          THEN lower(btrim(address)) ELSE btrim(address) END),
+        user_id
+      );
+    CREATE INDEX IF NOT EXISTS withdrawals_canonical_owner_idx
+      ON withdrawals (
+        (CASE WHEN network IN ('ERC20', 'BEP20')
+          THEN lower(btrim(address)) ELSE btrim(address) END),
+        user_id
+      );
+  `);
+}
+
 async function readBaselineMigration(): Promise<string> {
   const candidates = [
     path.resolve(process.cwd(), "migrations/001_init.sql"),

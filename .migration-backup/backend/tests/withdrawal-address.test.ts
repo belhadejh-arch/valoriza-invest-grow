@@ -6,9 +6,11 @@ import { pool } from "../src/db.js";
 test("bind once, preserve address across withdrawals and a fresh login", async () => {
   assert.notEqual(process.env.NODE_ENV, "production");
   const email = `bind-${randomUUID()}@example.invalid`;
+  const secondEmail = `bind-second-${randomUUID()}@example.invalid`;
   const password = `Aa!${randomUUID()}`;
   let token = "";
   let id: string | undefined;
+  let secondId: string | undefined;
   async function api(path: string, body?: object) {
     const response = await fetch(`http://127.0.0.1:80${path}`, {
       method: body ? "POST" : "GET",
@@ -36,6 +38,19 @@ test("bind once, preserve address across withdrawals and a fresh login", async (
       assert.deepEqual(binding.boundAddress, { ...address, locked: true });
     }
     assert.equal((await pool.query("SELECT id FROM withdrawal_addresses WHERE user_id=$1", [id])).rowCount, 1);
+    const secondRegistration = await api("/api/auth/register", {
+      username: `bind_second_${randomUUID().slice(0, 8)}`,
+      email: secondEmail,
+      password,
+    });
+    secondId = secondRegistration.user.id;
+    token = secondRegistration.token;
+    const duplicateBinding = await api("/api/app/withdrawal/address", address);
+    assert.equal(duplicateBinding.ok, false);
+    assert.equal(duplicateBinding.reason, "ADDRESS_ALREADY_USED");
+    assert.match(duplicateBinding.message, /مستخدم سابقاً/);
+    assert.equal((await api("/api/app/withdrawal")).boundAddress, null);
+    token = registration.token;
     assert.equal((await api("/api/app/withdrawal/address", {
       network: "ERC20", address: `different-${randomUUID()}`,
     })).reason, "ADDRESS_LOCKED");
@@ -56,7 +71,8 @@ test("bind once, preserve address across withdrawals and a fresh login", async (
     assert.ok(withdrawals.rows.every((row) => row.network === address.network && row.address === address.address));
     assert.equal(Number((await pool.query("SELECT balance FROM wallets WHERE user_id=$1", [id])).rows[0].balance), 75);
   } finally {
-    if (id) await pool.query("DELETE FROM users WHERE id=$1", [id]);
+    const ids = [id, secondId].filter((value): value is string => Boolean(value));
+    if (ids.length) await pool.query("DELETE FROM users WHERE id=ANY($1::uuid[])", [ids]);
     await pool.end();
   }
 });

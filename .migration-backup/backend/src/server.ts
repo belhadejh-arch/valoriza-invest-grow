@@ -11,12 +11,14 @@ import {
   ensureTeamMilestoneSchema,
   ensureDailyRewardSchema,
   ensureWalletLedgerSchema,
+  ensureWithdrawalAddressOwnershipSchema,
 } from "./safe-schema.js";
 import { creditDailyReward } from "./daily-reward.js";
 import { recordWalletChange } from "./wallet-ledger.js";
 import { referralRate } from "./referral-rates.js";
 import { findReferralOwner, normalizeReferralCode } from "./referral-codes.js";
 import { loadReferralAncestors } from "./referral-ancestors.js";
+import { findOtherWithdrawalAddressOwner } from "./withdrawal-address-ownership.js";
 import { recoverPrimaryAdmin } from "./primary-admin-recovery.js";
 import { resetPrimaryAdminPasswordWithCode } from "./admin-password-reset.js";
 import { createJsonBodyParser } from "./json-body.js";
@@ -1560,6 +1562,19 @@ app.post("/api/app/withdrawal/address", async (request, response, next) => {
       return response.status(400).json({ ok: false, reason: "INVALID_WITHDRAWAL_ADDRESS" });
     }
     const result = await withTransaction(async (client) => {
+      const existingOwner = await findOtherWithdrawalAddressOwner(
+        client,
+        user.id,
+        network,
+        normalizedAddress,
+      );
+      if (existingOwner) {
+        return {
+          ok: false,
+          reason: "ADDRESS_ALREADY_USED",
+          message: "عنوان السحب مستخدم سابقاً بحساب آخر. يرجى استخدام عنوان مختلف.",
+        };
+      }
       // Serialize first binds even where a legacy table lacks UNIQUE(user_id).
       await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [user.id]);
       const current = await client.query<{ locked: boolean; network: string; address: string }>(
@@ -1629,23 +1644,52 @@ app.post("/api/app/withdrawal", async (request, response, next) => {
       return response.json({ ok: false, reason: "BELOW_MIN_WITHDRAWAL", minWithdrawal: minimum });
     const fee = Math.round(value * number(settings.withdrawal_fee_percent ?? 10)) / 100;
     const result = await withTransaction(async (client) => {
-      const locked = await client.query<{ address: string; network: string; locked: boolean }>(
-        "SELECT address,network,locked FROM withdrawal_addresses WHERE user_id=$1 FOR SHARE",
+      const current = await client.query<{ address: string; network: string; locked: boolean }>(
+        "SELECT address,network,locked FROM withdrawal_addresses WHERE user_id=$1",
         [user.id],
       );
-      const saved = locked.rows[0];
-      if (!saved?.locked || !saved.address?.trim()) {
+      const candidate = current.rows[0];
+      if (!candidate?.locked || !candidate.address?.trim()) {
         return { ok: false, reason: "ADDRESS_NOT_BOUND", message: "يرجى ربط عنوان السحب مرة واحدة قبل أول عملية سحب." };
       }
       if (
-        (address != null && saved.address !== String(address).trim()) ||
-        (network != null && saved.network !== network)
+        (address != null && candidate.address !== String(address).trim()) ||
+        (network != null && candidate.network !== network)
       )
         return {
           ok: false,
           reason: "ADDRESS_MISMATCH",
           message: "العنوان لا يطابق العنوان المقفل.",
         };
+      const existingOwner = await findOtherWithdrawalAddressOwner(
+        client,
+        user.id,
+        candidate.network,
+        candidate.address,
+      );
+      if (existingOwner) {
+        return {
+          ok: false,
+          reason: "ADDRESS_ALREADY_USED",
+          message: "عنوان السحب مستخدم سابقاً بحساب آخر. يرجى التواصل مع الدعم.",
+        };
+      }
+      const locked = await client.query<{ address: string; network: string; locked: boolean }>(
+        "SELECT address,network,locked FROM withdrawal_addresses WHERE user_id=$1 FOR SHARE",
+        [user.id],
+      );
+      const saved = locked.rows[0];
+      if (
+        !saved?.locked ||
+        saved.address !== candidate.address ||
+        saved.network !== candidate.network
+      ) {
+        return {
+          ok: false,
+          reason: "ADDRESS_CHANGED",
+          message: "تغير عنوان السحب أثناء الطلب. حدّث الصفحة ثم أعد المحاولة.",
+        };
+      }
       const withdrawal = await client.query<{ id: string }>(
         "INSERT INTO withdrawals (user_id,amount,fee,net_amount,network,address) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id",
         [user.id, value, fee, value - fee, saved.network, saved.address],
@@ -2400,27 +2444,61 @@ app.post("/api/admin/users/withdrawal-address", async (request, response, next) 
   try {
     const admin = (request as express.Request & { authUser: { id: string } }).authUser;
     const { userId, address, network } = request.body ?? {};
-    const net = network || "TRC20";
+    const targetUserId = typeof userId === "string" ? userId.trim() : "";
+    const net = typeof network === "string" && network ? network : "TRC20";
     const addr = String(address ?? "").trim();
-    if (!addr) {
-      return response.status(400).json({ ok: false, message: "عنوان المحفظة مطلوب" });
+    if (
+      !targetUserId ||
+      !["ERC20", "BEP20", "TRC20"].includes(net) ||
+      addr.length < 15
+    ) {
+      return response.status(400).json({
+        ok: false,
+        reason: "INVALID_WITHDRAWAL_ADDRESS",
+        message: "عنوان المحفظة أو الشبكة غير صالح.",
+      });
     }
-    await query(
-      `INSERT INTO withdrawal_addresses (user_id, network, address, locked)
-       VALUES ($1, $2, $3, false)
-       ON CONFLICT (user_id) DO UPDATE SET address = $3, network = $2, locked = false`,
-      [userId, net, addr],
-    );
-    await query(
-      "INSERT INTO admin_actions (admin_id, action, target_user_id, details) VALUES ($1, $2, $3, $4)",
-      [
-        admin.id,
-        "UPDATE_USER_WITHDRAWAL_ADDRESS",
-        userId,
-        JSON.stringify({ address: addr, network: net }),
-      ],
-    );
-    response.json({ ok: true, address: addr, network: net });
+    const result = await withTransaction(async (client) => {
+      const existingOwner = await findOtherWithdrawalAddressOwner(
+        client,
+        targetUserId,
+        net,
+        addr,
+      );
+      if (existingOwner) {
+        return {
+          ok: false,
+          reason: "ADDRESS_ALREADY_USED",
+          message: "عنوان السحب مستخدم سابقاً بحساب آخر. اختر عنواناً مختلفاً.",
+        };
+      }
+      const target = await client.query("SELECT id FROM users WHERE id=$1 FOR UPDATE", [
+        targetUserId,
+      ]);
+      if (!target.rowCount) {
+        return { ok: false, reason: "USER_NOT_FOUND", message: "المستخدم غير موجود." };
+      }
+      await client.query(
+        `INSERT INTO withdrawal_addresses (user_id, network, address, locked)
+         VALUES ($1, $2, $3, false)
+         ON CONFLICT (user_id) DO UPDATE SET address = $3, network = $2, locked = false`,
+        [targetUserId, net, addr],
+      );
+      await client.query(
+        "INSERT INTO admin_actions (admin_id, action, target_user_id, details) VALUES ($1, $2, $3, $4)",
+        [
+          admin.id,
+          "UPDATE_USER_WITHDRAWAL_ADDRESS",
+          targetUserId,
+          JSON.stringify({ address: addr, network: net }),
+        ],
+      );
+      return { ok: true, address: addr, network: net };
+    });
+    if (!result.ok) {
+      return response.status(result.reason === "ADDRESS_ALREADY_USED" ? 409 : 404).json(result);
+    }
+    response.json(result);
   } catch (error) {
     next(error);
   }
@@ -3068,6 +3146,7 @@ async function initDatabase() {
     await ensureTeamMilestoneSchema();
     await ensureDailyRewardSchema();
     await ensureWalletLedgerSchema();
+    await ensureWithdrawalAddressOwnershipSchema();
     await ensureAdminPasswordResetSchema();
     // Environment passwords only bootstrap missing accounts. Existing hashes
     // remain database-authoritative across serverless cold starts.
